@@ -7,7 +7,12 @@ import { HashRouter } from 'react-router-dom'
 import App from './App.tsx'
 import { completeSignInFromRedirect } from './api/trakt'
 import { queryClient } from './data/queryClient'
+import { applyAppearance } from './data/prefs'
 import './index.css'
+
+// Mirror the saved theme/font onto <html> (the inline script in index.html does
+// this before first paint; this is the belt-and-braces fallback for dev/HMR).
+applyAppearance()
 
 const HOUR = 1000 * 60 * 60
 const DAY = HOUR * 24

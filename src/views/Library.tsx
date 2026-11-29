@@ -7,8 +7,9 @@ import { hasAired, imageUrl, languageKind } from '../api/tmdb'
 import { leagueByKey } from '../api/espn'
 import { sportAirState } from '../data/sports'
 import { getTvmazeEpisodesByImdb } from '../api/tvmaze'
-import { airsToday, compactAirTime, earlierDate, hasAiredByTime } from '../utils/airTime'
-import { markEpisode, markMovieWatched, seenState, toggleFavorite } from '../data/library'
+import { airsToday, compactAirTime, earlierDate, hasAiredByEarliest, hasAiredByTime } from '../utils/airTime'
+import { markEpisode, markMovieWatched, seenState, setItemMeta, toggleFavorite } from '../data/library'
+import { getTvDetailsCached } from '../data/episodeCache'
 import { fetchMovieMusic } from '../data/titleMeta'
 import type {
   CachedEpisode,
@@ -429,6 +430,45 @@ export default function Library() {
     return true
   }
   const hiatusIds = new Set((items ?? []).filter(isHiatus).map((i) => i.id))
+
+  // Re-verify the next-episode date for caught-up returning shows we're about to
+  // shelve in Hiatus. A show that's actually back in season — but whose stored
+  // nextAirDate is stale or missing — would otherwise sit in Hiatus until you opened
+  // its detail page (which refreshes the date) and came back. We refetch TMDB's next
+  // episode here and write it back; the live query then re-runs the hiatus check with
+  // fresh data, so the show leaves Hiatus on its own. Shows with a missing/past stored
+  // date (the likeliest to be wrong) are checked first; bounded so a big caught-up
+  // library doesn't burst TMDB, with the rest picked up next render as fixed ones drop out.
+  const hiatusStaleRank = (i: TrackedItem) => (!i.nextAirDate || i.nextAirDate < today ? 0 : 1)
+  const hiatusToVerify = (items ?? [])
+    .filter((i) => i.mediaType === 'show' && i.ended === false && !!i.tmdbId && hiatusIds.has(i.id))
+    .sort((a, b) => hiatusStaleRank(a) - hiatusStaleRank(b))
+    .slice(0, 12)
+  const hiatusDetailResults = useQueries({
+    queries: hiatusToVerify.map((s) => ({
+      queryKey: ['tv', s.tmdbId],
+      queryFn: () => getTvDetailsCached(s.id, s.tmdbId as number),
+      staleTime: 1000 * 60 * 60,
+    })),
+  })
+  const hiatusDateSig = hiatusToVerify
+    .map((s, i) => {
+      const d = hiatusDetailResults[i]?.data
+      return `${s.id}|${d?.last_episode_to_air?.air_date ?? ''}|${d?.next_episode_to_air?.air_date ?? ''}`
+    })
+    .join(',')
+  useEffect(() => {
+    hiatusToVerify.forEach((s, i) => {
+      const d = hiatusDetailResults[i]?.data
+      if (!d) return
+      const last = d.last_episode_to_air?.air_date ?? undefined
+      const next = d.next_episode_to_air?.air_date ?? undefined
+      if (last !== s.lastAirDate || next !== s.nextAirDate) {
+        void setItemMeta(s.id, { lastAirDate: last, nextAirDate: next })
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiatusDateSig])
 
   if (items === undefined) return <p className="muted">Loading…</p>
 
@@ -1115,7 +1155,7 @@ function NextEpCard({
   // is "unaired", not watchable); for a show, prefer the precise air time.
   const isSport = item.mediaType === 'sport'
   const sportState = isSport ? sportAirState(ep.airDate, ep.completed) : null
-  const aired = isSport ? sportState === 'aired' : hasAiredByTime(ep.airDate, airstamp)
+  const aired = isSport ? sportState === 'aired' : hasAiredByEarliest(ep.airDate, airstamp, airdate)
   // Show the earliest known date (a streaming drop can precede TMDB's linear date).
   const shownDate = isSport ? ep.airDate : earlierDate(ep.airDate, airdate) ?? ep.airDate
   const label =

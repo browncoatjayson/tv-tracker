@@ -93,6 +93,12 @@ export interface TrackedItem {
   movieWatchedAt?: number
   /** Precision of movieWatchedAt for display. */
   movieWatchedPrecision?: 'day' | 'month' | 'year'
+  /** A rewatch pass has been started on a fully-watched show, before any episode of
+   *  the new pass is marked (the cold start). Once an episode is re-marked, the pass
+   *  is derived from the episodes' watch counts and this flag self-clears. */
+  rewatching?: boolean
+  /** Free-text note the user added (shown under the title's description). */
+  note?: string
   /** Epoch milliseconds. */
   addedAt: number
   updatedAt: number
@@ -105,13 +111,32 @@ export interface TrackedItem {
 export interface WatchEvent {
   /** Auto-incrementing local id (Dexie `++id`). */
   id?: number
+  /** Stable, synced identity (see {@link watchUid}). Lets an individual watch be
+   *  re-dated or removed and still merge cleanly across devices. Absent only in
+   *  pre-v10 rows until the upgrade back-fills it. */
+  uid?: string
   /** FK to {@link TrackedItem.id}. */
   itemId: string
   /** `"<season>x<episode>"` for shows, or null for movies. */
   episodeId: string | null
   watchedAt: number
+  /** Precision of {@link watchedAt} for display/edit (default `'day'`). */
+  precision?: 'day' | 'month' | 'year'
+  /** Per-watch memo (e.g. who you watched with, the theatre) — shown in the watch
+   *  list and, for the latest watch, as a line on the Timeline. */
+  memo?: string
   /** True if this was a rewatch (the episode/movie was already marked watched). */
   isRewatch: boolean
+  /** Last time this watch's date was edited — for last-write-wins merge. */
+  updatedAt?: number
+}
+
+/** Delete marker for a single watch, so removing one watch (not the whole title)
+ *  propagates on sync instead of being resurrected from another device's copy. */
+export interface EventTombstone {
+  /** The removed {@link WatchEvent.uid}. */
+  uid: string
+  deletedAt: number
 }
 
 /**
@@ -160,6 +185,8 @@ export interface EpisodeState {
   watchedPrecision?: 'day' | 'month' | 'year'
   /** Personal rating of this episode, 1–10. Undefined if unrated. */
   userRating?: number
+  /** Free-text note for this episode (shown under its description). */
+  note?: string
   /** When this flag last changed (watch OR unwatch). Drives last-write-wins on sync. */
   updatedAt?: number
 }

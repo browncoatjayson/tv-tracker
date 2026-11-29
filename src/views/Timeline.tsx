@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
 import { db } from '../data/db'
 import { badgeById } from '../data/badges'
 import { markFlag } from '../data/appFlags'
-import { setEpisodeWatchedDate, setMovieWatchedDate } from '../data/library'
+import { setWatchDate } from '../data/library'
 import { reviewBadgeToast } from '../utils/badgeToast'
+import DatePickButton from '../components/DatePickButton'
+import { WatchListDialog, type WatchEntry } from '../components/WatchedDateField'
+import { partsToWatched } from '../utils/watchedDate'
 import {
   buildTimeline,
   compareInDay,
@@ -49,19 +52,19 @@ const PAGE = 1000
 
 export default function Timeline() {
   const items = useLiveQuery(() => db.trackedItems.toArray())
-  const states = useLiveQuery(() => db.episodeStates.toArray())
   const badges = useLiveQuery(() => db.badges.toArray())
   const cache = useLiveQuery(() => db.episodeCache.toArray())
+  const events = useLiveQuery(() => db.watchEvents.toArray())
 
   // Earns "Dear Diary…" the first time you open the Timeline.
   useEffect(() => markFlag('openedTimeline'), [])
 
   const entries = useMemo(() => {
-    if (!items || !states || !badges) return null
+    if (!items || !events || !badges) return null
     const names = new Map<string, string>()
     for (const c of cache ?? []) if (c.name) names.set(c.id, c.name)
-    return buildTimeline(items, states, badges, names)
-  }, [items, states, badges, cache])
+    return buildTimeline(items, events, badges, names)
+  }, [items, events, badges, cache])
 
   const byDay = useMemo(() => (entries ? groupByDay(entries) : new Map()), [entries])
 
@@ -108,7 +111,6 @@ export default function Timeline() {
     `${wa.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ` +
     `${wb.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${wb.getFullYear()}`
   const shiftWeek = (delta: number) => setSelected(addDays(selected, delta * 7))
-  const jumpToday = () => setSelected(today)
 
   const dayEntries: TimelineEntry[] = byDay.get(selected) ?? []
 
@@ -133,9 +135,12 @@ export default function Timeline() {
               <button className="tl-cal__arrow" aria-label="Next week" onClick={() => shiftWeek(1)}>
                 ›
               </button>
-              <button className="btn btn--small btn--ghost tl-cal__today" onClick={jumpToday}>
-                Today
-              </button>
+              <DatePickButton
+                className="tl-cal__today"
+                value={selected}
+                onPick={setSelected}
+                title="Jump to a date"
+              />
             </div>
             <div className="tl-cal__grid tl-cal__grid--head">
               {WEEKDAYS.map((w) => (
@@ -244,49 +249,17 @@ function TimelineHeader({
   )
 }
 
-/**
- * Apply a new watched day (YYYY-MM-DD) to a timeline entry, reusing the existing
- * library editors so stats/sync stay consistent (episodes/games -> episodeStates,
- * movies -> trackedItems; the append-only watch log is left as-is, same as the
- * detail-page date editors). The original time-of-day is preserved — only the
- * calendar date moves — so intra-day ordering is kept.
- */
-async function setWatchedDay(e: TimelineEntry, day: string): Promise<void> {
-  const d = new Date(e.at)
-  const [y, m, dd] = day.split('-').map(Number)
-  d.setFullYear(y, m - 1, dd)
-  const ts = d.getTime()
-  if (e.kind === 'movie' && e.itemId) {
-    await setMovieWatchedDate(e.itemId, ts, 'day')
-  } else if (
-    (e.kind === 'episode' || e.kind === 'game') &&
-    e.itemId &&
-    e.season != null &&
-    e.episode != null
-  ) {
-    await setEpisodeWatchedDate(e.itemId, e.season, e.episode, ts, 'day')
-  }
-}
-
-/** Calendar button + hidden native date input to change a row's watched date. */
+/** Calendar button that opens the shared Select-date dialog (month/day/year + a
+ *  Memo field) for this one watch. Each Timeline row is a single watch event, so
+ *  saving re-dates that watch (by uid) and updates its memo; the item's "last on"
+ *  date re-syncs from the events, same as the detail-page editors. */
 function WatchedDateEditor({ e, dateLabel }: { e: TimelineEntry; dateLabel?: string }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  function openPicker() {
-    const el = inputRef.current
-    if (!el) return
-    // showPicker() reliably opens the native date popup from a custom button;
-    // fall back to focus+click on engines that don't support it.
-    if (typeof el.showPicker === 'function') {
-      try {
-        el.showPicker()
-        return
-      } catch {
-        // some engines refuse outside a trusted gesture — fall through
-      }
-    }
-    el.focus()
-    el.click()
+  const [editing, setEditing] = useState(false)
+  const watch: WatchEntry = {
+    uid: e.uid ?? '',
+    watchedAt: e.at,
+    precision: e.precision ?? 'day',
+    memo: e.memo,
   }
 
   return (
@@ -296,7 +269,7 @@ function WatchedDateEditor({ e, dateLabel }: { e: TimelineEntry; dateLabel?: str
         className={`tl-row__cal${dateLabel ? ' tl-row__cal--labeled' : ''}`}
         title="Change watched date"
         aria-label="Change watched date"
-        onClick={openPicker}
+        onClick={() => setEditing(true)}
       >
         <svg
           width="15"
@@ -316,17 +289,17 @@ function WatchedDateEditor({ e, dateLabel }: { e: TimelineEntry; dateLabel?: str
         </svg>
         {dateLabel && <span className="tl-row__cal-date">{dateLabel}</span>}
       </button>
-      <input
-        ref={inputRef}
-        type="date"
-        className="tl-row__dateinput"
-        defaultValue={e.date}
-        onChange={(ev) => {
-          if (ev.target.value) void setWatchedDay(e, ev.target.value)
-        }}
-        aria-label="Watched date"
-        tabIndex={-1}
-      />
+      {editing && e.uid && (
+        <WatchListDialog
+          watches={[watch]}
+          onCancel={() => setEditing(false)}
+          onSave={(uid, y, m, d, memo) => {
+            const { ms, precision } = partsToWatched(y, m, d)
+            void setWatchDate(uid, ms, precision, memo)
+            setEditing(false)
+          }}
+        />
+      )}
     </span>
   )
 }
@@ -355,6 +328,7 @@ function EntryRow({ e, showDate }: { e: TimelineEntry; showDate?: boolean }) {
             {e.vague && ' · approx.'}
           </span>
         )}
+        {e.memo && <span className="tl-row__memo">{e.memo}</span>}
       </span>
     </>
   )

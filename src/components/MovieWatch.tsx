@@ -1,8 +1,17 @@
+import { useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
-import { clearMovieWatched, markMovieWatched, setMovieWatchedDate } from '../data/library'
+import {
+  clearMovieWatched,
+  markMovieWatched,
+  reconcileMovieWatches,
+  removeWatch,
+  setMovieWatchedDate,
+  setWatchDate,
+} from '../data/library'
+import { watchUid } from '../data/watchEventId'
 import type { TrackedItem } from '../data/types'
-import WatchedDateField from './WatchedDateField'
+import WatchedDateField, { type WatchEntry } from './WatchedDateField'
 import { formatWatched } from '../utils/watchedDate'
 
 export default function MovieWatch({ item }: { item: TrackedItem }) {
@@ -13,6 +22,19 @@ export default function MovieWatch({ item }: { item: TrackedItem }) {
   )
   const count = events?.length ?? 0
   const precision = item.movieWatchedPrecision ?? 'day'
+
+  // Fix a legacy movie whose edited "last on" date drifted from its single watch
+  // event (per-watch editing didn't exist when it was set). No-op once they agree.
+  useEffect(() => {
+    if (count === 1 && item.movieWatchedAt != null) void reconcileMovieWatches(item.id)
+  }, [item.id, item.movieWatchedAt, count])
+
+  const watches: WatchEntry[] = (events ?? []).map((e) => ({
+    uid: e.uid ?? watchUid(e),
+    watchedAt: e.watchedAt,
+    precision: e.precision ?? 'day',
+    memo: e.memo,
+  }))
 
   return (
     <div className="movie-watch">
@@ -33,6 +55,9 @@ export default function MovieWatch({ item }: { item: TrackedItem }) {
             precision={precision}
             onChange={(ms, p) => void setMovieWatchedDate(item.id, ms, p)}
             onRemove={() => void clearMovieWatched(item.id)}
+            watches={watches}
+            onEditWatch={(uid, ms, p, memo) => void setWatchDate(uid, ms, p, memo)}
+            onRemoveWatch={(uid) => void removeWatch(uid)}
             label="Watched on"
             className="movie-watch__date"
           />

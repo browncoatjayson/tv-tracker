@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -20,12 +20,20 @@ import { getTraktEpisodeTime, hasTraktClientId, resolveTraktId } from '../api/tr
 import {
   clearEpisodeWatched,
   markEpisode,
+  reconcileEpisodeWatches,
+  removeWatch,
+  setEpisodeNote,
   setEpisodeRating,
   setEpisodeSkipped,
+  setEpisodeWatchCount,
   setEpisodeWatchedDate,
+  setWatchDate,
 } from '../data/library'
+import { watchUid } from '../data/watchEventId'
+import NoteField from '../components/NoteField'
 import { markWatchedWithCatchUp, skipWithCatchUp } from '../utils/watchActions'
 import { airTimeOrDate, earlierDate, hasAiredByTime } from '../utils/airTime'
+import { formatWatched } from '../utils/watchedDate'
 import { useShowAirdates, useShowAirstamps } from '../hooks/useShowAirstamps'
 import ExternalLinks from '../components/ExternalLinks'
 import { WherePills } from '../components/DetailHero'
@@ -115,7 +123,30 @@ export default function EpisodePage() {
     () => db.episodeStates.get(episodeKey(itemId, seasonNum, episodeNum)).then((r) => r ?? null),
     [itemId, seasonNum, episodeNum],
   )
+  // This episode's watches (one row per watch/rewatch), for the Select-date dialog.
+  const episodeId = `${seasonNum}x${episodeNum}`
+  const watchRows = useLiveQuery(
+    () =>
+      db.watchEvents
+        .where('itemId')
+        .equals(itemId)
+        .and((e) => e.episodeId === episodeId)
+        .toArray(),
+    [itemId, episodeId],
+  )
   const inLibrary = !!item
+  const [editingNote, setEditingNote] = useState(false)
+  // Align this episode's watch events with its count (prunes stale rows left by an
+  // earlier unwatch, adopts a legacy edited date) so the dialog lists them cleanly.
+  useEffect(() => {
+    if (epState?.watched) void reconcileEpisodeWatches(itemId, seasonNum, episodeNum)
+  }, [itemId, seasonNum, episodeNum, epState?.watched, epState?.watchCount])
+  const watches = (watchRows ?? []).map((e) => ({
+    uid: e.uid ?? watchUid(e),
+    watchedAt: e.watchedAt,
+    precision: e.precision ?? 'day',
+    memo: e.memo,
+  }))
   const airstampOf = useShowAirstamps(itemId, item?.imdbId)
   const airdateOf = useShowAirdates(item?.imdbId)
 
@@ -226,7 +257,11 @@ export default function EpisodePage() {
           <Link className="back-link" to={`/item/${encodeURIComponent(itemId)}`}>
             ← {showTitle}
           </Link>
-          <ExternalLinks {...links} />
+          <ExternalLinks
+            {...links}
+            onEditNote={inLibrary ? () => setEditingNote((v) => !v) : undefined}
+            noteActive={editingNote}
+          />
         </div>
         <div className="hero__body">
           <div className="episode-hero__poster">
@@ -273,6 +308,13 @@ export default function EpisodePage() {
               <WherePills providers={providers} />
             </div>
             {ep.overview && <p className="hero__overview">{ep.overview}</p>}
+            {inLibrary && (
+              <NoteField
+                note={epState?.note}
+                editing={editingNote}
+                onChange={(v) => void setEpisodeNote(itemId, seasonNum, episodeNum, v)}
+              />
+            )}
           </div>
         </div>
       </section>
@@ -311,16 +353,44 @@ export default function EpisodePage() {
               ]}
             />
             {watched && (
-              <WatchedDateField
-                watchedAt={epState?.watchedAt}
-                precision={epState?.watchedPrecision}
-                onChange={(ms, p) =>
-                  void setEpisodeWatchedDate(itemId, seasonNum, episodeNum, ms, p)
-                }
-                onRemove={() => void clearEpisodeWatched(itemId, seasonNum, episodeNum)}
-                label="Watched on"
-                className="episode__watched"
-              />
+              <div className="movie-watch">
+                <button
+                  className="btn"
+                  onClick={() =>
+                    void setEpisodeWatchCount(
+                      itemId,
+                      seasonNum,
+                      episodeNum,
+                      (epState?.watchCount ?? 1) + 1,
+                    )
+                  }
+                >
+                  Log a rewatch
+                </button>
+                <div className="movie-watch__info">
+                  <p className="muted movie-watch__count">
+                    Watched {epState?.watchCount ?? 1}{' '}
+                    {(epState?.watchCount ?? 1) === 1 ? 'time' : 'times'}
+                    {epState?.watchedAt !== undefined && (
+                      <> · last on {formatWatched(epState.watchedAt, epState.watchedPrecision ?? 'day')}</>
+                    )}
+                  </p>
+                  <WatchedDateField
+                    watchedAt={epState?.watchedAt}
+                    precision={epState?.watchedPrecision}
+                    onChange={(ms, p) =>
+                      void setEpisodeWatchedDate(itemId, seasonNum, episodeNum, ms, p)
+                    }
+                    onRemove={() => void clearEpisodeWatched(itemId, seasonNum, episodeNum)}
+                    watches={watches}
+                    onEditWatch={(uid, ms, p, memo) => void setWatchDate(uid, ms, p, memo)}
+                    onRemoveWatch={(uid) => void removeWatch(uid)}
+                    protectOldest
+                    label="Watched on"
+                    className="movie-watch__date"
+                  />
+                </div>
+              </div>
             )}
           </div>
         )}

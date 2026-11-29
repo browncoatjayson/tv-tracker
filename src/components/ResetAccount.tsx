@@ -53,6 +53,7 @@ export default function ResetAccount() {
         [
           db.trackedItems,
           db.watchEvents,
+          db.eventTombstones,
           db.episodeStates,
           db.episodeCache,
           db.tombstones,
@@ -67,6 +68,7 @@ export default function ResetAccount() {
           await Promise.all([
             db.trackedItems.clear(),
             db.watchEvents.clear(),
+            db.eventTombstones.clear(),
             db.episodeStates.clear(),
             db.episodeCache.clear(),
             db.tombstones.clear(),

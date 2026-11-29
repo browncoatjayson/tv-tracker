@@ -1,5 +1,5 @@
 :root {
-  /* Design tokens */
+  /* Design tokens (dark is the default theme) */
   --bg: #0f172a;
   --surface: #1e293b;
   --surface-2: #334155;
@@ -12,10 +12,78 @@
   --radius: 10px;
   --nav-h: 60px;
 
+  /* Active UI font — swapped by the data-font rules below (Settings → Appearance). */
+  --app-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
   color-scheme: dark;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--app-font);
   color: var(--text);
   background: var(--bg);
+}
+
+/* ---- Light theme --------------------------------------------------------- */
+/* Explicit light theme (dark remains the :root default). */
+:root[data-theme='light'] {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --surface-2: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #0284c7;
+  --danger: #dc2626;
+  --ok: #16a34a;
+  --warn: #b45309;
+  color-scheme: light;
+}
+
+/* ---- Fonts --------------------------------------------------------------- */
+/* Two bundled accessibility faces (OpenDyslexic, Atkinson Hyperlegible); the
+   other options are local system stacks, so there's nothing to download. */
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/atkinson-hyperlegible-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/atkinson-hyperlegible-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'OpenDyslexic';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/opendyslexic-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'OpenDyslexic';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/opendyslexic-700.woff2') format('woff2');
+}
+
+:root[data-font='serif'] {
+  --app-font: Georgia, Cambria, 'Times New Roman', Times, serif;
+}
+:root[data-font='rounded'] {
+  --app-font: ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Varela Round',
+    system-ui, sans-serif;
+}
+:root[data-font='mono'] {
+  --app-font: ui-monospace, 'Cascadia Code', 'SF Mono', 'Segoe UI Mono', Menlo, Consolas,
+    monospace;
+}
+:root[data-font='dyslexic'] {
+  --app-font: 'OpenDyslexic', system-ui, sans-serif;
+}
+:root[data-font='hyperlegible'] {
+  --app-font: 'Atkinson Hyperlegible', system-ui, sans-serif;
 }
 
 * {
@@ -133,6 +201,12 @@ a:hover {
 }
 .nav-tab__icon {
   font-size: 1.2rem;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.nav-tab__icon svg {
+  display: block;
 }
 
 /* ---- Generic bits -------------------------------------------------------- */
@@ -670,6 +744,55 @@ a:hover {
 .field legend {
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* ---- Segmented control (Appearance settings) ----------------------------- */
+.appr-seg {
+  display: flex;
+  gap: 6px;
+}
+.appr-seg--wrap {
+  flex-wrap: wrap;
+}
+.appr-seg__btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.appr-seg--wrap .appr-seg__btn {
+  flex: 0 0 auto;
+  min-width: auto;
+}
+.appr-seg__btn:hover {
+  border-color: var(--muted);
+}
+.appr-seg__btn--active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.appr-seg__btn--icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.appr-seg__icon {
+  display: inline-flex;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.appr-seg__icon svg {
+  display: block;
 }
 select,
 input[type='file'] {
@@ -1390,6 +1513,52 @@ input[type='file'] {
   margin: 0 0 4px;
   font-size: 0.82rem;
 }
+/* Per-watch memo input, above the month/day/year fields. */
+.date-fields__memo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin: 10px 0 2px;
+}
+.date-fields__memo input {
+  width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--surface-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+
+/* List of a title's watches (newest first) with a radio to pick one to edit. */
+.watch-list {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--surface-2);
+  border-radius: 10px;
+}
+.watch-list li + li {
+  border-top: 1px solid var(--surface-2);
+}
+.watch-list__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.watch-list__date {
+  font-weight: 600;
+}
+.watch-list__tag {
+  margin-left: auto;
+  font-size: 0.8rem;
+}
 
 /* ---- Episode detail page ------------------------------------------------- */
 .back-link {
@@ -1557,6 +1726,15 @@ input[type='file'] {
   border-color: var(--accent);
   color: var(--accent);
 }
+/* Icon-only pills (Share link, note pencil) — squarer so a single glyph is centred. */
+.ext-link--icon {
+  padding: 4px 8px;
+  line-height: 1;
+}
+.ext-link--on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .hero__body {
   position: relative;
   display: flex;
@@ -1622,6 +1800,24 @@ input[type='file'] {
   margin: 4px 0 0;
   font-size: 0.92rem;
   line-height: 1.5;
+}
+/* User's free-text note, shown under the description (or its edit input). */
+.note-field {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--accent);
+}
+.note-field__input {
+  margin: 8px 0 0;
+  width: 100%;
+  max-width: 520px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font: inherit;
 }
 
 /* Episode hero: show backdrop behind, episode still on the left, meta on the right. */
@@ -1772,6 +1968,18 @@ input[type='file'] {
   color: var(--warn);
   font-weight: 600;
   font-size: 0.85rem;
+}
+/* .btn--ghost carries a 10px bottom margin for stacked contexts; in the season
+   bar (align-items: center) that bumps ghost buttons up off the row's baseline. */
+.season-bar .btn--ghost {
+  margin-bottom: 0;
+}
+/* "Fast forward" to the next unwatched episode/game — single glyph, squared off. */
+.season-bar__ff {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 6px 10px;
 }
 
 .section {
@@ -3480,19 +3688,24 @@ input[type='file'] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* In the controls row the nav shares space with the view toggle. It sizes to its
-   content (so the month label isn't truncated) but may shrink on tiny screens. */
+/* In the controls row the nav fills the space beside the view toggle, so the month
+   label centers between the ‹ › arrows (matching the Timeline calendar). */
 .upcoming__controls--cal .calendar__nav {
-  flex: 0 1 auto;
+  flex: 1;
   gap: 4px;
 }
 .upcoming__controls--cal .calendar__nav .btn {
   flex-shrink: 0;
+  /* .btn--ghost's 10px bottom margin would sit the arrows/🗓 above the centered
+     month label in this align-items: center row. */
+  margin-bottom: 0;
 }
 .upcoming__controls--cal .calendar__nav .btn--small {
   padding: 6px 9px;
 }
 .upcoming__controls--cal .calendar__month {
+  flex: 1;
+  text-align: center;
   padding: 0 2px;
 }
 .upcoming__controls--cal .seg {
@@ -3911,6 +4124,37 @@ input[type='file'] {
 .tl-cal__today {
   flex-shrink: 0;
 }
+/* The 🗓 button is a .btn--ghost (10px bottom margin for stacked contexts); the
+   week arrows aren't, so in this centered nav the margin bumps it up off the row. */
+.tl-cal__nav .datepick__btn {
+  margin-bottom: 0;
+}
+
+/* 🗓 button that opens the native date picker (replaces the old "Today" button).
+   The real control is a hidden date input the button triggers; it's pinned to the
+   button so the native popup anchors there. */
+.datepick {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.datepick__btn {
+  font-size: 1rem;
+  line-height: 1;
+  padding: 6px 10px;
+}
+.datepick__input {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .tl-cal__grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -4047,6 +4291,15 @@ input[type='file'] {
 .tl-row__sub {
   font-size: 0.76rem;
   line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Per-watch memo line (who/where) under the episode/movie subtitle. */
+.tl-row__memo {
+  font-size: 0.76rem;
+  line-height: 1.25;
+  color: var(--accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

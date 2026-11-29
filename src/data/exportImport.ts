@@ -1,10 +1,12 @@
 import { db } from './db'
 import { applyExtrasPayload, buildExtrasPayload } from './extras'
+import { watchUid } from './watchEventId'
 import type {
   CachedEpisode,
   CustomList,
   EarnedBadge,
   EpisodeState,
+  EventTombstone,
   FavoritePerson,
   FavoriteService,
   ProfileData,
@@ -43,6 +45,9 @@ export interface BackupData {
   episodeStates: EpisodeState[]
   /** Delete markers so removals propagate on sync (absent in v1 backups). */
   tombstones?: Tombstone[]
+  /** Per-watch delete markers, so removing one watch (not the whole title)
+   *  propagates on sync. Absent in backups from before per-watch editing. */
+  eventTombstones?: EventTombstone[]
   /** Starred actors (absent in pre-v3 backups). */
   favoritePeople?: FavoritePerson[]
   /** Favorite streaming services (absent in pre-v4 backups). */
@@ -74,6 +79,7 @@ export async function buildBackup(includeCache = true): Promise<BackupData> {
     watchEvents,
     episodeStates,
     tombstones,
+    eventTombstones,
     favoritePeople,
     favoriteServices,
     badges,
@@ -83,6 +89,7 @@ export async function buildBackup(includeCache = true): Promise<BackupData> {
     db.watchEvents.toArray(),
     db.episodeStates.toArray(),
     db.tombstones.toArray(),
+    db.eventTombstones.toArray(),
     db.favoritePeople.toArray(),
     db.favoriteServices.toArray(),
     db.badges.toArray(),
@@ -99,6 +106,7 @@ export async function buildBackup(includeCache = true): Promise<BackupData> {
     watchEvents,
     episodeStates,
     tombstones,
+    eventTombstones,
     favoritePeople,
     favoriteServices,
     badges: badges.filter((b) => !UNSYNCED_BADGES.has(b.id)),
@@ -172,6 +180,7 @@ export type ImportMode =
 /** Write a (already-parsed) backup into the local DB. */
 export async function applyBackup(data: BackupData, mode: ImportMode): Promise<void> {
   const tombstones = data.tombstones ?? []
+  const eventTombstones = data.eventTombstones ?? []
   const favoritePeople = data.favoritePeople ?? []
   const favoriteServices = data.favoriteServices ?? []
   const badges = data.badges ?? []
@@ -183,6 +192,7 @@ export async function applyBackup(data: BackupData, mode: ImportMode): Promise<v
     [
       db.trackedItems,
       db.watchEvents,
+      db.eventTombstones,
       db.episodeStates,
       db.tombstones,
       db.favoritePeople,
@@ -195,6 +205,7 @@ export async function applyBackup(data: BackupData, mode: ImportMode): Promise<v
         const clears = [
           db.trackedItems.clear(),
           db.watchEvents.clear(),
+          db.eventTombstones.clear(),
           db.episodeStates.clear(),
           db.tombstones.clear(),
           db.favoritePeople.clear(),
@@ -212,15 +223,16 @@ export async function applyBackup(data: BackupData, mode: ImportMode): Promise<v
       await db.badges.bulkPut(badges)
       if (episodeCache !== undefined) await db.episodeCache.bulkPut(episodeCache)
       // Watch events use auto-increment ids; drop them so the local log assigns
-      // fresh ones (the append-only log only ever grows).
+      // fresh ones. The stable `uid` is what dedups/merges them, not the local id.
       const events =
         mode === 'merge' ? data.watchEvents.map(({ id: _id, ...rest }) => rest) : data.watchEvents
       await db.watchEvents.bulkPut(events)
       await db.tombstones.bulkPut(tombstones)
+      await db.eventTombstones.bulkPut(eventTombstones)
 
-      // Apply deletions: a tombstone at/after an item's last update removes it and
-      // its history. (On a sync-replace the merged data already excludes these, so
-      // this just makes file-merge imports honor deletions too.)
+      // Apply item deletions: a tombstone at/after an item's last update removes it
+      // and its history. (On a sync-replace the merged data already excludes these,
+      // so this just makes file-merge imports honor deletions too.)
       for (const t of tombstones) {
         const it = await db.trackedItems.get(t.id)
         if (it && (it.updatedAt ?? 0) <= t.deletedAt) {
@@ -228,6 +240,16 @@ export async function applyBackup(data: BackupData, mode: ImportMode): Promise<v
           await db.watchEvents.where('itemId').equals(t.id).delete()
           await db.episodeStates.where('itemId').equals(t.id).delete()
           await db.episodeCache.where('itemId').equals(t.id).delete()
+        }
+      }
+      // Apply per-watch deletions: drop any local watch the backup marks deleted,
+      // unless it was re-dated after the deletion (then the newer edit wins).
+      for (const t of eventTombstones) {
+        const evs = await db.watchEvents.where('uid').equals(t.uid).toArray()
+        for (const ev of evs) {
+          if (ev.id != null && (ev.updatedAt ?? ev.watchedAt ?? 0) <= t.deletedAt) {
+            await db.watchEvents.delete(ev.id)
+          }
         }
       }
     },
@@ -273,10 +295,6 @@ export async function importBackup(
 
 // --- Merge (for cross-device sync, Phase 5) ----------------------------------
 
-/** Stable, content-based signature so re-syncing the same watch event is idempotent. */
-function eventSignature(e: WatchEvent): string {
-  return `${e.itemId}|${e.episodeId}|${e.watchedAt}|${e.isRewatch}`
-}
 
 /**
  * Merge two backups into one, with no data loss:
@@ -345,11 +363,34 @@ export function mergeBackups(a: BackupData, b: BackupData): BackupData {
     if (!prev || ts(ep) >= ts(prev)) episodes.set(ep.id, ep)
   }
 
+  // Per-watch delete markers: union by uid, newest deletion wins.
+  const eventTombstones = new Map<string, number>()
+  for (const t of [...(a.eventTombstones ?? []), ...(b.eventTombstones ?? [])]) {
+    const prev = eventTombstones.get(t.uid)
+    if (prev === undefined || t.deletedAt > prev) eventTombstones.set(t.uid, t.deletedAt)
+  }
+
+  // Watch events: last-write-wins by updatedAt, keyed by the stable `uid`. A uid
+  // equals the old content signature for an un-edited watch, so this reproduces the
+  // previous signature-union for them; an edited watch keeps its uid, so the later
+  // edit wins instead of duplicating. Legacy backups without uid fall back to the
+  // signature (identical value).
+  const eventTs = (e: WatchEvent) => e.updatedAt ?? e.watchedAt ?? 0
   const events = new Map<string, WatchEvent>()
   for (const ev of [...a.watchEvents, ...b.watchEvents]) {
     if (isDeleted(ev.itemId)) continue
+    const uid = ev.uid ?? watchUid(ev)
     const { id: _id, ...rest } = ev
-    events.set(eventSignature(ev), rest)
+    const prev = events.get(uid)
+    if (!prev || eventTs(ev) >= eventTs(prev)) events.set(uid, { ...rest, uid })
+  }
+  // Honor per-watch deletions: drop a watch unless it was re-dated after the delete
+  // (then the tombstone is stale and cleared, mirroring the item tombstone logic).
+  for (const [uid, ev] of [...events]) {
+    const del = eventTombstones.get(uid)
+    if (del === undefined) continue
+    if (eventTs(ev) > del) eventTombstones.delete(uid)
+    else events.delete(uid)
   }
 
   // Starred actors: last-write-wins by updatedAt, keyed by person id. A soft-
@@ -395,6 +436,7 @@ export function mergeBackups(a: BackupData, b: BackupData): BackupData {
     episodeStates: [...episodes.values()],
     watchEvents: [...events.values()],
     tombstones: [...tombstones.entries()].map(([id, deletedAt]) => ({ id, deletedAt })),
+    eventTombstones: [...eventTombstones.entries()].map(([uid, deletedAt]) => ({ uid, deletedAt })),
     favoritePeople: [...people.values()],
     favoriteServices: [...services.values()],
     badges: [...badges.values()],

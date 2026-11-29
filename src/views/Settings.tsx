@@ -3,6 +3,7 @@ import { downloadBackup, importBackup, type ImportMode } from '../data/exportImp
 import DriveSync from '../components/DriveSync'
 import TraktConnect from '../components/TraktConnect'
 import ImportTracker from '../components/ImportTracker'
+import AppearanceSettings from '../components/AppearanceSettings'
 import EpisodeIndex from '../components/EpisodeIndex'
 import NotificationsSettings from '../components/NotificationsSettings'
 import FavoriteServicesSettings from '../components/FavoriteServicesSettings'
@@ -49,6 +50,8 @@ export default function Settings() {
           <a href="/attributions.html">Attributions</a>
         </p>
       </section>
+
+      <AppearanceSettings />
 
       <DriveSync />
 

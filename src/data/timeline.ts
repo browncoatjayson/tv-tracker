@@ -1,7 +1,7 @@
 import { imageUrl } from '../api/tmdb'
 import { badgeById } from './badges'
 import { leagueByKey } from '../api/espn'
-import type { EarnedBadge, EpisodeState, TrackedItem } from './types'
+import type { EarnedBadge, TrackedItem, WatchEvent } from './types'
 
 // ---------------------------------------------------------------------------
 // Watch timeline: fold everything with a date — watched episodes, sport games,
@@ -36,6 +36,12 @@ export interface TimelineEntry {
   vague?: boolean
   /** Badge id, for re-showing its toast. */
   badgeId?: string
+  /** Per-watch memo (who you watched with, the theatre, …) for this watch. */
+  memo?: string
+  /** The watch event's stable id (so editing this row edits this specific watch). */
+  uid?: string
+  /** Precision of the watch date. */
+  precision?: 'day' | 'month' | 'year'
   // Intra-day ordering helpers.
   sortTitle: string
   season?: number
@@ -72,62 +78,68 @@ function posterFor(it: TrackedItem): { poster?: string; emoji?: string } {
 }
 
 /**
- * Build the full set of timeline entries.
+ * Build the full set of timeline entries — one per individual watch (so a rewatch
+ * shows again on its own date, with that watch's memo), plus earned badges.
+ * @param events the watch log (one row per watch; episodeId is null for movies).
  * @param episodeNames episodeKey → episode/game name (from the episode cache).
  */
 export function buildTimeline(
   items: TrackedItem[],
-  states: EpisodeState[],
+  events: WatchEvent[],
   badges: EarnedBadge[],
   episodeNames: Map<string, string>,
 ): TimelineEntry[] {
   const byId = new Map(items.map((i) => [i.id, i]))
   const entries: TimelineEntry[] = []
 
-  // Watched episodes + sport games.
-  for (const s of states) {
-    if (!s.watched || !s.watchedAt) continue
-    const it = byId.get(s.itemId)
+  // One entry per watch (movie, episode, or sport game).
+  for (const ev of events) {
+    const it = byId.get(ev.itemId)
     if (!it) continue
-    const isSport = it.mediaType === 'sport'
-    const name = episodeNames.get(s.id)
+    const precision = ev.precision ?? 'day'
+    const memo = ev.memo?.trim() || undefined
     const art = posterFor(it)
-    entries.push({
-      key: `ep:${s.id}`,
-      date: localDay(s.watchedAt),
-      kind: isSport ? 'game' : 'episode',
-      itemId: it.id,
-      title: it.title,
-      subtitle: isSport
-        ? (name ?? `Game ${s.episode}`)
-        : `S${s.season}E${s.episode}${name ? ` · ${name}` : ''}`,
-      poster: art.poster,
-      emoji: art.emoji,
-      at: s.watchedAt,
-      sortTitle: it.title.toLowerCase(),
-      season: s.season,
-      episode: s.episode,
-    })
-  }
-
-  // Movies (single recorded watch date, with precision).
-  for (const it of items) {
-    if (it.mediaType !== 'movie' || !it.movieWatchedAt) continue
-    const precision = it.movieWatchedPrecision ?? 'day'
-    const art = posterFor(it)
-    entries.push({
-      key: `mv:${it.id}`,
-      date: bucketDay(it.movieWatchedAt, precision),
-      kind: 'movie',
-      itemId: it.id,
-      title: it.title,
-      subtitle: 'Movie',
-      poster: art.poster,
-      emoji: art.emoji,
-      at: it.movieWatchedAt,
-      vague: precision !== 'day',
-      sortTitle: it.title.toLowerCase(),
-    })
+    const key = `wa:${ev.uid ?? `${ev.itemId}|${ev.episodeId}|${ev.watchedAt}`}`
+    if (ev.episodeId === null) {
+      entries.push({
+        key,
+        date: bucketDay(ev.watchedAt, precision),
+        kind: 'movie',
+        itemId: it.id,
+        title: it.title,
+        subtitle: 'Movie',
+        poster: art.poster,
+        emoji: art.emoji,
+        at: ev.watchedAt,
+        vague: precision !== 'day',
+        memo,
+        uid: ev.uid,
+        precision,
+        sortTitle: it.title.toLowerCase(),
+      })
+    } else {
+      const [s, e] = ev.episodeId.split('x').map(Number)
+      const isSport = it.mediaType === 'sport'
+      const name = episodeNames.get(`${ev.itemId}:${s}:${e}`)
+      entries.push({
+        key,
+        date: bucketDay(ev.watchedAt, precision),
+        kind: isSport ? 'game' : 'episode',
+        itemId: it.id,
+        title: it.title,
+        subtitle: isSport ? (name ?? `Game ${e}`) : `S${s}E${e}${name ? ` · ${name}` : ''}`,
+        poster: art.poster,
+        emoji: art.emoji,
+        at: ev.watchedAt,
+        vague: precision !== 'day',
+        memo,
+        uid: ev.uid,
+        precision,
+        sortTitle: it.title.toLowerCase(),
+        season: s,
+        episode: e,
+      })
+    }
   }
 
   // Earned badges.

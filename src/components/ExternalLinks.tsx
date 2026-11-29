@@ -7,11 +7,16 @@ export default function ExternalLinks({
   tmdb,
   trakt,
   espn,
+  onEditNote,
+  noteActive,
 }: {
   imdb?: string
   tmdb?: string
   trakt?: string
   espn?: string
+  /** When provided, a pencil button appears (left of Share) to toggle the note editor. */
+  onEditNote?: () => void
+  noteActive?: boolean
 }) {
   return (
     <div className="hero__links">
@@ -19,6 +24,19 @@ export default function ExternalLinks({
       {tmdb && <Pill href={tmdb} label="TMDB" />}
       {trakt && <Pill href={trakt} label="Trakt" />}
       {espn && <Pill href={espn} label="ESPN" />}
+      {onEditNote && (
+        <button
+          type="button"
+          className={`ext-link ext-link--icon${noteActive ? ' ext-link--on' : ''}`}
+          style={{ cursor: 'pointer', fontFamily: 'inherit' }}
+          title="Add a note"
+          aria-label="Add a note"
+          aria-pressed={noteActive}
+          onClick={onEditNote}
+        >
+          ✏️
+        </button>
+      )}
       <SharePill />
     </div>
   )
@@ -72,12 +90,13 @@ function SharePill() {
   return (
     <button
       type="button"
-      className="ext-link"
+      className="ext-link ext-link--icon"
       style={{ cursor: 'pointer', fontFamily: 'inherit' }}
       title="Copy link to share"
+      aria-label="Copy link to share"
       onClick={() => void copyLink()}
     >
-      {copied ? 'Copied ✓' : 'Share 🔗'}
+      {copied ? '✓' : '🔗'}
     </button>
   )
 }

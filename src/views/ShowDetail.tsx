@@ -31,7 +31,9 @@ import {
   setEpisodeSkipped,
   setEpisodeWatchCount,
   setItemMeta,
+  setItemNote,
   setRating,
+  setRewatching,
   setStatus,
   skipEpisodes,
 } from '../data/library'
@@ -46,7 +48,7 @@ import Related from '../components/Related'
 import SplitButton from '../components/SplitButton'
 import { markWatchedWithCatchUp } from '../utils/watchActions'
 import { appConfirm } from '../utils/confirm'
-import { airsToday, clockTime, earlierDate, hasAiredByTime } from '../utils/airTime'
+import { airsToday, clockTime, earlierDate, hasAiredByEarliest } from '../utils/airTime'
 import { useShowAirdates, useShowAirstamps } from '../hooks/useShowAirstamps'
 
 const HOUR = 1000 * 60 * 60
@@ -133,7 +135,11 @@ function buildSeasonTabs(
  *    than Season 1.
  * With nothing marked, both point at the first tab, so a new show opens on it.
  */
-function pickDefaultTab(tabs: SeasonTab[], stateMap: Map<string, EpisodeState>): string | null {
+function pickDefaultTab(
+  tabs: SeasonTab[],
+  stateMap: Map<string, EpisodeState>,
+  completedPasses = 0,
+): string | null {
   if (!tabs.length) return null
 
   const tabHas = (t: SeasonTab, pred: (s: EpisodeState) => boolean): number => {
@@ -149,19 +155,25 @@ function pickDefaultTab(tabs: SeasonTab[], stateMap: Map<string, EpisodeState>):
     return n
   }
 
-  // Resume: first tab not fully watched (else the last tab).
+  // "Seen" for resume means seen in the current pass: just watched normally, or
+  // re-watched past the completed-pass baseline during a rewatch. So a rewatch
+  // resumes at the first season not yet re-watched, not the last season.
+  const seenThisPass = (s: EpisodeState) =>
+    (s.watchCount ?? (s.watched ? 1 : 0)) > completedPasses
+
+  // Resume: first tab not fully seen this pass (else the last tab).
   let resumeIdx = tabs.length - 1
   for (let i = 0; i < tabs.length; i++) {
-    if (tabHas(tabs[i], (s) => s.watched) < tabs[i].episodeCount) {
+    if (tabHas(tabs[i], seenThisPass) < tabs[i].episodeCount) {
       resumeIdx = i
       break
     }
   }
 
-  // Latest tab with any mark (watched or skipped).
+  // Latest tab with any mark this pass (seen or skipped).
   let markedIdx = -1
   for (let i = 0; i < tabs.length; i++) {
-    if (tabHas(tabs[i], (s) => !!s.watched || !!s.skipped) > 0) markedIdx = i
+    if (tabHas(tabs[i], (s) => seenThisPass(s) || !!s.skipped) > 0) markedIdx = i
   }
 
   return tabs[Math.max(resumeIdx, markedIdx)]?.id ?? null
@@ -170,9 +182,7 @@ function pickDefaultTab(tabs: SeasonTab[], stateMap: Map<string, EpisodeState>):
 export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId: number }) {
   const navigate = useNavigate()
   const item = useLiveQuery(() => db.trackedItems.get(itemId).then((r) => r ?? null), [itemId])
-  // While true, episode checks track a fresh pass (so you can tick them off as
-  // you rewatch) instead of just showing "ever watched".
-  const [rewatching, setRewatching] = useState(false)
+  const [editingNote, setEditingNote] = useState(false)
 
   const detailsQuery = useQuery({
     queryKey: ['tv', tmdbId],
@@ -187,6 +197,35 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
   )
   const stateMap = new Map<string, EpisodeState>()
   for (const s of states ?? []) stateMap.set(`${s.season}:${s.episode}`, s)
+
+  // Rewatch-pass bookkeeping: watchCount tracks how many times each episode was
+  // seen, so a fully-watched show can be rewatched without losing history. Computed
+  // (and its effect run) before any early return so the hook order stays stable.
+  let watchedCount = 0
+  let minWatchCount = Infinity
+  let maxWatchCount = 0
+  let lastWatchedAt = 0
+  for (const s of states ?? []) {
+    if (!s.watched) continue
+    watchedCount += 1
+    const c = s.watchCount ?? 1
+    if (c < minWatchCount) minWatchCount = c
+    if (c > maxWatchCount) maxWatchCount = c
+    if (s.watchedAt && s.watchedAt > lastWatchedAt) lastWatchedAt = s.watchedAt
+  }
+  const totalEpisodes = d?.number_of_episodes ?? 0
+  const fullyWatched = totalEpisodes > 0 && watchedCount >= totalEpisodes
+  const completedPasses = fullyWatched && minWatchCount !== Infinity ? minWatchCount : 0
+  // A new pass is "in progress" once some episodes are at a higher count than the
+  // baseline — that's derived from the data, so it persists across navigation. The
+  // stored `rewatching` flag only covers the cold start (pass begun, nothing marked
+  // yet); once an episode is re-marked, `passInProgress` takes over and the flag is
+  // cleared, so the rewatch UI survives leaving and returning to the show.
+  const passInProgress = fullyWatched && maxWatchCount > completedPasses
+  const rewatching = (item?.rewatching ?? false) || passInProgress
+  useEffect(() => {
+    if (item?.rewatching && (passInProgress || !fullyWatched)) void setRewatching(itemId, false)
+  }, [item?.rewatching, passInProgress, fullyWatched, itemId])
 
   const traktRef = useQuery({
     queryKey: ['trakt-ref', 'show', tmdbId],
@@ -286,7 +325,7 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
 
   // Default to the tab with the first unwatched episode; the user's pick wins.
   const [picked, setPicked] = useState<string | null>(null)
-  const activeTabId = picked ?? pickDefaultTab(tabs, stateMap)
+  const activeTabId = picked ?? pickDefaultTab(tabs, stateMap, rewatching ? completedPasses : 0)
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
   const season = activeTab?.seasonNumber ?? null
 
@@ -310,18 +349,20 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
   // scrolls to once it loads, so a long season opens where you left off. null when
   // you're caught up / nothing's marked (row stays at the start). Not memoized:
   // stateMap is a fresh Map each render, so a memo wouldn't help.
+  const resumeThreshold = rewatching ? completedPasses : 0
   const resumeEp = visibleEpisodes.find((ep) => {
     const st = stateMap.get(`${ep.season_number}:${ep.episode_number}`)
     const wc = st?.watchCount ?? (st?.watched ? 1 : 0)
-    return wc === 0 && !st?.skipped
+    return wc <= resumeThreshold && !st?.skipped
   })
   const resumeKey = resumeEp ? `${resumeEp.season_number}:${resumeEp.episode_number}` : null
 
   // Scroll the row to the resume card once the (auto-picked) season's episodes
   // load. Gated on `picked === null` so it only auto-scrolls the default season —
   // if you pick a season yourself, your scroll position is left alone.
-  const episodeRowRef = useScrollToResume<HTMLDivElement>(
+  const { rowRef: episodeRowRef, scrollToResume } = useScrollToResume<HTMLDivElement>(
     picked === null && !episodesQuery.isLoading && visibleEpisodes.length > 0,
+    resumeKey,
   )
 
   if (detailsQuery.isError && !d) {
@@ -371,22 +412,6 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
   if (rt) facts.push({ label: 'Runtime', value: `~${rt} min / episode` })
   if (d.status) facts.push({ label: 'Status', value: d.status })
   if (akas.data?.length) facts.push({ label: 'Also known as', value: akas.data.slice(0, 8).join(' · ') })
-
-  // Rewatch-pass bookkeeping: watchCount tracks how many times each episode was
-  // seen, so a fully-watched show can be rewatched without losing history.
-  let watchedCount = 0
-  let minWatchCount = Infinity
-  let lastWatchedAt = 0
-  for (const s of states ?? []) {
-    if (!s.watched) continue
-    watchedCount += 1
-    const c = s.watchCount ?? 1
-    if (c < minWatchCount) minWatchCount = c
-    if (s.watchedAt && s.watchedAt > lastWatchedAt) lastWatchedAt = s.watchedAt
-  }
-  const totalEpisodes = d.number_of_episodes ?? 0
-  const fullyWatched = totalEpisodes > 0 && watchedCount >= totalEpisodes
-  const completedPasses = fullyWatched && minWatchCount !== Infinity ? minWatchCount : 0
 
   const seasonRatingPct = activeTab?.rating ? Math.round(activeTab.rating * 10) : 0
 
@@ -438,7 +463,14 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
   async function markSeasonWatched() {
     if (!item) return
     const aired = visibleEpisodes.filter((ep) => {
-      if (!hasAiredByTime(ep.air_date, airstampOf(ep.season_number, ep.episode_number))) return false
+      if (
+        !hasAiredByEarliest(
+          ep.air_date,
+          airstampOf(ep.season_number, ep.episode_number),
+          airdateOf(ep.season_number, ep.episode_number),
+        )
+      )
+        return false
       return !stateMap.get(`${ep.season_number}:${ep.episode_number}`)?.skipped
     })
     if (aired.length === 0) return
@@ -487,6 +519,10 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
         }
         overview={d.overview || undefined}
         links={links}
+        note={item?.note}
+        editingNote={editingNote}
+        onEditNote={item ? () => setEditingNote((v) => !v) : undefined}
+        onNoteChange={(v) => item && void setItemNote(item.id, v)}
       />
 
       <section className="detail-actions">
@@ -514,12 +550,19 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
                 (rewatching ? (
                   <span className="badge badge--ok show-detail__rewatching">
                     Rewatching · pass {completedPasses + 1}
-                    <button className="link-btn" onClick={() => setRewatching(false)}>
-                      done
-                    </button>
+                    {/* Before any episode of the pass is marked you can back out
+                        cleanly; once marked, unticking the episodes abandons it. */}
+                    {!passInProgress && (
+                      <button className="link-btn" onClick={() => void setRewatching(itemId, false)}>
+                        cancel
+                      </button>
+                    )}
                   </span>
                 ) : (
-                  <button className="btn btn--small btn--ghost" onClick={() => setRewatching(true)}>
+                  <button
+                    className="btn btn--small btn--ghost"
+                    onClick={() => void setRewatching(itemId, true)}
+                  >
                     ↻ Start a rewatch
                   </button>
                 ))}
@@ -564,17 +607,30 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
                 <span className="season-bar__rating">★ {seasonRatingPct}% season rating</span>
               )}
               {!readOnly && (
-                <SplitButton
-                  className="season-bar__mark"
-                  label="Mark season episodes as watched"
-                  onClick={() => void markSeasonWatched()}
-                  menu={[
-                    {
-                      label: 'Mark season episodes as skipped',
-                      onClick: () => void markSeasonSkipped(),
-                    },
-                  ]}
-                />
+                <>
+                  <SplitButton
+                    className="season-bar__mark"
+                    label="Mark season episodes as watched"
+                    onClick={() => void markSeasonWatched()}
+                    menu={[
+                      {
+                        label: 'Mark season episodes as skipped',
+                        onClick: () => void markSeasonSkipped(),
+                      },
+                    ]}
+                  />
+                  {resumeKey && (
+                    <button
+                      type="button"
+                      className="btn btn--small btn--ghost season-bar__ff"
+                      onClick={() => scrollToResume()}
+                      title="Jump to your next unwatched episode"
+                      aria-label="Jump to your next unwatched episode"
+                    >
+                      ≫
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -589,9 +645,12 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
               const inCurrentPass = wc > completedPasses
               const checked = rewatching ? inCurrentPass : everWatched
               const airstamp = airstampOf(ep.season_number, ep.episode_number)
-              const aired = hasAiredByTime(ep.air_date, airstamp)
+              const altDate = airdateOf(ep.season_number, ep.episode_number)
+              // Aired once the EARLIEST known release has passed (TVmaze streaming
+              // date can beat TMDB's), matching the date the card shows below.
+              const aired = hasAiredByEarliest(ep.air_date, airstamp, altDate)
               // Earliest known release date (TVmaze streaming date can beat TMDB's).
-              const shownDate = earlierDate(ep.air_date, airdateOf(ep.season_number, ep.episode_number))
+              const shownDate = earlierDate(ep.air_date, altDate)
               const still = imageUrl(ep.still_path ?? undefined, 'w300')
               const go = () =>
                 navigate(`/item/${encodeURIComponent(itemId)}/episode/${ep.season_number}/${ep.episode_number}`)

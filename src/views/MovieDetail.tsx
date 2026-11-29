@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
@@ -17,7 +17,7 @@ import {
   watchNames,
 } from '../api/tmdb'
 import { hasTraktClientId, resolveTraktId } from '../api/trakt'
-import { addItem, removeItem, setItemMeta, setRating, setStatus } from '../data/library'
+import { addItem, removeItem, setItemMeta, setItemNote, setRating, setStatus } from '../data/library'
 import type { WatchStatus } from '../data/types'
 import DetailHero, { WherePills } from '../components/DetailHero'
 import CastRow from '../components/CastRow'
@@ -36,6 +36,7 @@ const STATUSES: WatchStatus[] = ['watchlist', 'watching', 'completed', 'dropped'
 
 export default function MovieDetail({ itemId, tmdbId }: { itemId: string; tmdbId: number }) {
   const item = useLiveQuery(() => db.trackedItems.get(itemId).then((r) => r ?? null), [itemId])
+  const [editingNote, setEditingNote] = useState(false)
 
   const detailsQuery = useQuery({
     queryKey: ['movie', tmdbId],
@@ -160,6 +161,10 @@ export default function MovieDetail({ itemId, tmdbId }: { itemId: string; tmdbId
         }
         overview={d.overview || undefined}
         links={links}
+        note={item?.note}
+        editingNote={editingNote}
+        onEditNote={item ? () => setEditingNote((v) => !v) : undefined}
+        onNoteChange={(v) => item && void setItemNote(item.id, v)}
       />
 
       <section className="detail-actions">

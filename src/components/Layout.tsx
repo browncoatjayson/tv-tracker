@@ -16,20 +16,24 @@ import ConfirmHost from './ConfirmHost'
 import BadgeToastHost from './BadgeToastHost'
 import NotificationScheduler from './NotificationScheduler'
 import { useBadgeWatcher } from '../hooks/useBadgeWatcher'
+import { useIconSet } from '../data/prefs'
+import NavTabIcon, { type NavIconName } from './NavTabIcon'
 import UserAvatar from './UserAvatar'
 
 // Tabs shown in the nav bar. A single source of truth keeps the markup tidy.
+// `icon` is the emoji (default set); `name` selects the SVG for the line/solid sets.
 const TABS = [
-  { to: '/library', label: 'Library', icon: '📺' },
-  { to: '/search', label: 'Search', icon: '🔍' },
-  { to: '/upcoming', label: 'Upcoming', icon: '🗓️' },
-  { to: '/settings', label: 'Settings', icon: '⚙️' },
-] as const
+  { to: '/library', label: 'Library', icon: '📺', name: 'library' },
+  { to: '/search', label: 'Search', icon: '🔍', name: 'search' },
+  { to: '/upcoming', label: 'Upcoming', icon: '🗓️', name: 'upcoming' },
+  { to: '/settings', label: 'Settings', icon: '⚙️', name: 'settings' },
+] as const satisfies readonly { to: string; label: string; icon: string; name: NavIconName }[]
 
 export default function Layout() {
   // When Drive is linked but this session has no token yet (cold start), prompt
   // the user to sign in rather than attempting a silent refresh — see the effect.
   const [needsReauth, setNeedsReauth] = useState(false)
+  const iconSet = useIconSet()
 
   // Warm the index (and the shared TMDB cache it populates) on launch, so a show
   // just added or pulled in by a sync is ready on Library/Upcoming without first
@@ -102,7 +106,7 @@ export default function Layout() {
             className={({ isActive }) => `nav-tab${isActive ? ' nav-tab--active' : ''}`}
           >
             <span className="nav-tab__icon" aria-hidden="true">
-              {tab.icon}
+              {iconSet === 'emoji' ? tab.icon : <NavTabIcon name={tab.name} set={iconSet} />}
             </span>
             <span className="nav-tab__label">{tab.label}</span>
           </NavLink>

@@ -12,7 +12,7 @@ import {
   recentSeasons,
 } from '../api/espn'
 import { db } from '../data/db'
-import { clearWatchedEpisodes, markEpisode, removeItem, setStatus } from '../data/library'
+import { clearWatchedEpisodes, markEpisode, removeItem, setItemNote, setStatus } from '../data/library'
 import {
   addSportTeam,
   cacheSportGames,
@@ -38,6 +38,7 @@ export default function SportDetail({ itemId }: { itemId: string }) {
 
   const item = useLiveQuery(() => db.trackedItems.get(itemId).then((r) => r ?? null), [itemId])
   const [season, setSeason] = useState<number>(SEASONS[0])
+  const [editingNote, setEditingNote] = useState(false)
   const isRace = league?.kind === 'races'
 
   const schedule = useQuery({
@@ -76,8 +77,16 @@ export default function SportDetail({ itemId }: { itemId: string }) {
   // Scroll the games row to the next unwatched game once the schedule loads (see
   // the show page). Gated to the default (current) season, so switching seasons
   // yourself leaves your scroll position alone. Must run before the early return.
-  const episodeRowRef = useScrollToResume<HTMLDivElement>(
+  // Key the auto-scroll to the current resume game, so it re-corrects once the
+  // watched-state (a separate live query) lands and moves the resume card off game 1.
+  const resumeKey = (() => {
+    const gs = schedule.data?.games ?? []
+    const idx = gs.findIndex((_, i) => !watchedSet.has(`${season}:${i + 1}`))
+    return idx >= 0 ? `${season}:${idx}` : null
+  })()
+  const { rowRef: episodeRowRef, scrollToResume } = useScrollToResume<HTMLDivElement>(
     season === SEASONS[0] && !schedule.isLoading && (schedule.data?.games?.length ?? 0) > 0,
+    resumeKey,
   )
 
   if (!parsed || !league) {
@@ -188,6 +197,10 @@ export default function SportDetail({ itemId }: { itemId: string }) {
           </>
         }
         links={links}
+        note={item?.note}
+        editingNote={editingNote}
+        onEditNote={item ? () => setEditingNote((v) => !v) : undefined}
+        onNoteChange={(v) => item && void setItemNote(item.id, v)}
       />
 
       <section className="detail-actions">
@@ -245,6 +258,17 @@ export default function SportDetail({ itemId }: { itemId: string }) {
           {!readOnly && unwatchedAired && (
             <button className="btn btn--small btn--ghost" onClick={() => void markAllAired()}>
               Mark season games as watched
+            </button>
+          )}
+          {resumeIdx >= 0 && (
+            <button
+              type="button"
+              className="btn btn--small btn--ghost season-bar__ff"
+              onClick={() => scrollToResume()}
+              title="Jump to your next unwatched game"
+              aria-label="Jump to your next unwatched game"
+            >
+              ≫
             </button>
           )}
         </div>

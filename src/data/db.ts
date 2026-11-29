@@ -4,6 +4,7 @@ import type {
   CustomList,
   EarnedBadge,
   EpisodeState,
+  EventTombstone,
   FavoritePerson,
   FavoriteService,
   TitleMeta,
@@ -11,6 +12,7 @@ import type {
   Tombstone,
   WatchEvent,
 } from './types'
+import { watchUid } from './watchEventId'
 
 // ---------------------------------------------------------------------------
 // IndexedDB (via Dexie) is our source of truth on each device.
@@ -26,6 +28,7 @@ import type {
 export class TvTrackerDB extends Dexie {
   trackedItems!: Table<TrackedItem, string>
   watchEvents!: Table<WatchEvent, number>
+  eventTombstones!: Table<EventTombstone, string>
   episodeStates!: Table<EpisodeState, string>
   episodeCache!: Table<CachedEpisode, string>
   tombstones!: Table<Tombstone, string>
@@ -98,6 +101,28 @@ export class TvTrackerDB extends Dexie {
     this.version(9).stores({
       titleMeta: 'id, editionsFetchedAt, musicFetchedAt',
     })
+    // v10: watch events gain a stable synced id (`uid`) + edit metadata so an
+    // individual watch can be re-dated or removed and still merge cleanly across
+    // devices — the log was previously immutable/append-only. `eventTombstones`
+    // propagates a single watch's removal. The back-fill sets each legacy uid to its
+    // content signature (the old merge key), so merging keyed on uid is identical to
+    // the old behaviour for every un-edited watch.
+    this.version(10)
+      .stores({
+        watchEvents: '++id, itemId, watchedAt, uid',
+        eventTombstones: 'uid, deletedAt',
+      })
+      .upgrade(async (tx) => {
+        const now = Date.now()
+        await tx
+          .table('watchEvents')
+          .toCollection()
+          .modify((e: WatchEvent) => {
+            if (!e.uid) e.uid = watchUid(e)
+            if (e.precision == null) e.precision = 'day'
+            if (e.updatedAt == null) e.updatedAt = e.watchedAt ?? now
+          })
+      })
   }
 }
 

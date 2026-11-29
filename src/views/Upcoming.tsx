@@ -15,7 +15,7 @@ import {
   type TmdbEpisodePointer,
 } from '../api/tmdb'
 import { formatAirTime, getTvmazeEpisodesByImdb } from '../api/tvmaze'
-import { earlierDate, hasAiredByTime } from '../utils/airTime'
+import { earlierDate, hasAiredByEarliest, hasAiredByTime } from '../utils/airTime'
 import { localDateValue, todayLocal } from '../utils/watchedDate'
 import { useCachedAirstamps } from '../hooks/useShowAirstamps'
 import { leagueByKey } from '../api/espn'
@@ -29,6 +29,7 @@ import { useTrackedItems } from '../hooks/useTrackedItems'
 import type { MediaType, TrackedItem } from '../data/types'
 import FilterBar from '../components/FilterBar'
 import UpcomingCalendar from '../components/UpcomingCalendar'
+import DatePickButton from '../components/DatePickButton'
 
 interface FeedEntry {
   itemId: string
@@ -223,7 +224,11 @@ export default function Upcoming() {
     // Add a recently-aired, unwatched episode to the feed (deduped per episode).
     const airedKeys = new Set<string>()
     const pushAired = (ep: TmdbEpisodePointer | null | undefined) => {
-      if (!ep?.air_date || !inAiredWindow(ep.air_date)) return
+      if (!ep?.air_date) return
+      // Window-test the EARLIEST known date (TVmaze streaming can precede TMDB), so
+      // a title whose earlier date has passed is markable even if TMDB's hasn't.
+      const earliest = earlierDate(ep.air_date, tvDate(s.imdbId, ep.season_number, ep.episode_number)) ?? ep.air_date
+      if (!inAiredWindow(earliest)) return
       const key = `${ep.season_number}:${ep.episode_number}`
       if (airedKeys.has(key) || seenEpisodes.has(`${s.id}:${key}`)) return
       airedKeys.add(key)
@@ -232,7 +237,7 @@ export default function Upcoming() {
         itemId: s.id,
         title: s.title,
         mediaType: 'show',
-        date: earlierDate(ep.air_date, tvDate(s.imdbId, ep.season_number, ep.episode_number)) ?? ep.air_date,
+        date: earliest,
         detail: `S${ep.season_number}E${ep.episode_number}${ep.name ? ` · ${ep.name}` : ''}`,
         posterPath: s.posterPath,
         where,
@@ -256,7 +261,12 @@ export default function Upcoming() {
     const nextStamp = next
       ? airStamp(s.id, s.imdbId, next.season_number ?? 0, next.episode_number ?? 0)
       : undefined
-    const nextIsUpcoming = !!next?.air_date && !hasAiredByTime(next.air_date, nextStamp)
+    const nextTv = next
+      ? tvDate(s.imdbId, next.season_number ?? 0, next.episode_number ?? 0)
+      : undefined
+    // Upcoming only until the EARLIEST known release passes; once the earlier
+    // (e.g. TVmaze streaming) date is out, it drops to the markable "aired" feed.
+    const nextIsUpcoming = !!next?.air_date && !hasAiredByEarliest(next.air_date, nextStamp, nextTv)
     if (next?.air_date && nextIsUpcoming) {
       upcoming.push({
         itemId: s.id,
@@ -535,9 +545,10 @@ export default function Upcoming() {
   const calMonth = calAnchor.getMonth()
   const calMonthLabel = calAnchor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
   const calShift = (delta: number) => setCalAnchor(new Date(calYear, calMonth + delta, 1))
-  const calToday = () => {
-    const t = new Date()
-    setCalAnchor(new Date(t.getFullYear(), t.getMonth(), 1))
+  const calAnchorStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-01`
+  const calPick = (v: string) => {
+    const [y, m] = v.split('-').map(Number)
+    setCalAnchor(new Date(y, m - 1, 1))
   }
   const calendarNav = (
     <div className="calendar__nav">
@@ -549,9 +560,6 @@ export default function Upcoming() {
         ‹
       </button>
       <span className="calendar__month">{calMonthLabel}</span>
-      <button className="btn btn--small btn--ghost" onClick={calToday}>
-        Today
-      </button>
       <button
         className="btn btn--small btn--ghost"
         onClick={() => calShift(1)}
@@ -559,6 +567,7 @@ export default function Upcoming() {
       >
         ›
       </button>
+      <DatePickButton value={calAnchorStr} onPick={calPick} title="Jump to a month" />
     </div>
   )
   const controls =

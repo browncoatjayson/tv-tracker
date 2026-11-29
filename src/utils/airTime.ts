@@ -9,6 +9,43 @@ export function hasAiredByTime(airDate: string | null | undefined, airstamp?: st
   return airstamp ? Date.now() >= Date.parse(airstamp) : hasAired(airDate ?? null)
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+/**
+ * Whether an episode is out yet across EVERY known release signal: the TMDB air
+ * date, an optional precise airstamp (TVmaze/Trakt time-of-day), and an optional
+ * alternate plain date (e.g. TVmaze's earlier streaming date). Aired once the
+ * EARLIEST of these has passed, so a "mark watched" control matches the earliest
+ * date the card shows. When the precise airstamp is itself the earliest signal,
+ * its time-of-day is honoured — an episode airing later today stays not-yet-aired
+ * until its airstamp, not from local midnight.
+ */
+export function hasAiredByEarliest(
+  airDate: string | null | undefined,
+  airstamp: string | undefined,
+  altDate: string | null | undefined,
+): boolean {
+  const earliest = earlierDate(airDate, altDate)
+  if (airstamp) {
+    const t = Date.parse(airstamp)
+    if (!Number.isNaN(t)) {
+      if (Date.now() >= t) return true
+      // The precise moment is still ahead: only count as aired if a plain date
+      // STRICTLY before the airstamp's local day has already passed (a different,
+      // earlier source released it), so tonight's timed air still gates correctly.
+      if (earliest) {
+        const s = new Date(t)
+        const stampDay = `${s.getFullYear()}-${pad2(s.getMonth() + 1)}-${pad2(s.getDate())}`
+        if (earliest < stampDay && hasAired(earliest)) return true
+      }
+      return false
+    }
+  }
+  return hasAired(earliest ?? null)
+}
+
 /** Whether the airstamp falls on the viewer's local calendar date (today). */
 export function airsToday(airstamp: string | undefined): boolean {
   if (!airstamp) return false

@@ -1,4 +1,5 @@
 import { episodeKey, itemKey } from '../db'
+import { watchUid } from '../watchEventId'
 import {
   applyBackup,
   BACKUP_VERSION,
@@ -46,7 +47,15 @@ export function buildBackupFromImport(resolved: ResolvedImportItem[]): BackupDat
 
     if (it.mediaType === 'movie') {
       movieAts.forEach((at, i) => {
-        watchEvents.push({ itemId: id, episodeId: null, watchedAt: at, isRewatch: i > 0 })
+        watchEvents.push({
+          uid: watchUid({ itemId: id, episodeId: null, watchedAt: at, isRewatch: i > 0 }),
+          itemId: id,
+          episodeId: null,
+          watchedAt: at,
+          precision: 'day',
+          isRewatch: i > 0,
+          updatedAt: at,
+        })
       })
     }
 
@@ -67,11 +76,15 @@ export function buildBackupFromImport(resolved: ResolvedImportItem[]): BackupDat
           updatedAt: last,
         })
         ats.forEach((at, i) => {
+          const episodeId = `${ep.season}x${ep.episode}`
           watchEvents.push({
+            uid: watchUid({ itemId: id, episodeId, watchedAt: at, isRewatch: i > 0 }),
             itemId: id,
-            episodeId: `${ep.season}x${ep.episode}`,
+            episodeId,
             watchedAt: at,
+            precision: 'day',
             isRewatch: i > 0,
+            updatedAt: at,
           })
         })
       }

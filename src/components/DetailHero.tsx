@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import ExternalLinks from './ExternalLinks'
+import NoteField from './NoteField'
 
 /** Shared hero banner for the Show and Movie detail pages. */
 export default function DetailHero({
@@ -15,6 +16,10 @@ export default function DetailHero({
   links,
   heroClass,
   watermark,
+  note,
+  editingNote,
+  onEditNote,
+  onNoteChange,
 }: {
   backdrop?: string
   poster?: string
@@ -30,6 +35,11 @@ export default function DetailHero({
   heroClass?: string
   /** Faint oversized glyph in the corner (used by the sport heroes). */
   watermark?: ReactNode
+  /** The title's note + its edit wiring. Omit onEditNote to hide the note feature. */
+  note?: string
+  editingNote?: boolean
+  onEditNote?: () => void
+  onNoteChange?: (note: string) => void
 }) {
   return (
     <section className={`hero${heroClass ? ` ${heroClass}` : ''}`}>
@@ -40,7 +50,7 @@ export default function DetailHero({
         </span>
       )}
       <div className="hero__overlay" />
-      <ExternalLinks {...links} />
+      <ExternalLinks {...links} onEditNote={onEditNote} noteActive={editingNote} />
       <div className="hero__body">
         {poster ? (
           <img className="hero__poster" src={poster} alt="" />
@@ -62,6 +72,13 @@ export default function DetailHero({
           )}
           {tags && <div className="hero__tags">{tags}</div>}
           {overview && <p className="hero__overview">{overview}</p>}
+          {onEditNote && (
+            <NoteField
+              note={note}
+              editing={!!editingNote}
+              onChange={(v) => onNoteChange?.(v)}
+            />
+          )}
         </div>
       </div>
     </section>

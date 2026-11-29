@@ -15,6 +15,28 @@
       content="Track the shows and movies you watch, rate them, and see what is coming up."
     />
     <title>TV Tracker</title>
+    <!-- Apply the saved theme/font to <html> before first paint, so switching to
+         light mode (or a custom font) doesn't flash the dark default on load. -->
+    <script>
+      (function () {
+        try {
+          var g = function (k, allow, dflt) {
+            var v = localStorage.getItem('tvtracker.pref.' + k)
+            return v && allow.indexOf(v) >= 0 ? v : dflt
+          }
+          var theme = g('theme', ['dark', 'light'], 'dark')
+          var font = g('font', ['system', 'serif', 'rounded', 'mono', 'dyslexic', 'hyperlegible'], 'system')
+          var el = document.documentElement
+          el.setAttribute('data-theme', theme)
+          el.setAttribute('data-font', font)
+          var light = theme === 'light'
+          var m = document.querySelector('meta[name="theme-color"]')
+          if (m) m.setAttribute('content', light ? '#f1f5f9' : '#0f172a')
+        } catch (e) {
+          /* ignore (private mode / blocked storage) */
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

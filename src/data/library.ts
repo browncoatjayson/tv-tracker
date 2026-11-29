@@ -1,7 +1,28 @@
 import { db, episodeKey, itemKey } from './db'
 import { scheduleAutoSync } from './autoSync'
 import { hasAired } from '../api/tmdb'
-import type { MediaType, TrackedItem, WatchStatus } from './types'
+import { watchUid } from './watchEventId'
+import type { MediaType, TrackedItem, WatchEvent, WatchStatus } from './types'
+import type { DatePrecision } from '../utils/watchedDate'
+
+/** Build a new watch-event row with a stable synced id + edit metadata. */
+function newWatchEvent(
+  itemId: string,
+  episodeId: string | null,
+  watchedAt: number,
+  isRewatch: boolean,
+  precision: DatePrecision = 'day',
+): Omit<WatchEvent, 'id'> {
+  return {
+    uid: watchUid({ itemId, episodeId, watchedAt, isRewatch }),
+    itemId,
+    episodeId,
+    watchedAt,
+    precision,
+    isRewatch,
+    updatedAt: Date.now(),
+  }
+}
 
 // ---------------------------------------------------------------------------
 // The "repository": every write to user data goes through one of these helpers
@@ -190,37 +211,69 @@ export async function setEpisodeWatchCount(
   count: number,
 ): Promise<void> {
   const id = episodeKey(itemId, season, episode)
-  await db.transaction('rw', db.episodeStates, db.watchEvents, db.trackedItems, async () => {
-    const prev = await db.episodeStates.get(id)
-    const prevCount = prev?.watchCount ?? (prev?.watched ? 1 : 0)
-    const now = Date.now()
+  const episodeId = `${season}x${episode}`
+  await db.transaction(
+    'rw',
+    db.episodeStates,
+    db.watchEvents,
+    db.eventTombstones,
+    db.trackedItems,
+    async () => {
+      const prev = await db.episodeStates.get(id)
+      const now = Date.now()
+      const events = await episodeEvents(itemId, episodeId) // oldest → newest
 
-    await db.episodeStates.put({
-      id,
-      itemId,
-      season,
-      episode,
-      watched: count > 0,
-      watchCount: count,
-      watchedAt: count > 0 ? now : undefined,
-      updatedAt: now,
-    })
-
-    // Append a watch event for each new watch (the 2nd+ are rewatches).
-    for (let k = prevCount; k < count; k++) {
-      await db.watchEvents.add({
-        itemId,
-        episodeId: `${season}x${episode}`,
-        watchedAt: now,
-        isRewatch: k >= 1,
-      })
-    }
-    // Watching an episode moves a watchlist title into "watching" (never touches
-    // completed/dropped — those are deliberate states).
-    const item = await db.trackedItems.get(itemId)
-    const promote = count > 0 && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
-    await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
-  })
+      if (count <= 0) {
+        // Unwatch: drop (and tombstone) the episode's watches, like clearing a movie.
+        await tombstoneEvents(events, now)
+        await db.episodeStates.put({
+          id,
+          itemId,
+          season,
+          episode,
+          watched: false,
+          watchCount: 0,
+          watchedAt: undefined,
+          watchedPrecision: undefined,
+          userRating: prev?.userRating,
+          skipped: prev?.skipped ?? false,
+          updatedAt: now,
+        })
+      } else {
+        // Add a watch event per new watch (2nd+ = rewatch), or drop the newest
+        // extras when lowering the count — undoing a pass removes the most recent
+        // watch, keeping the original. New events are spaced by 1ms so each gets a
+        // distinct (timestamp-based) uid.
+        if (events.length < count) {
+          for (let k = events.length; k < count; k++) {
+            await db.watchEvents.add(newWatchEvent(itemId, episodeId, now + (k - events.length), k >= 1))
+          }
+        } else if (events.length > count) {
+          await tombstoneEvents(events.slice(count), now)
+        }
+        const after = await episodeEvents(itemId, episodeId)
+        const latest = after[after.length - 1]
+        await db.episodeStates.put({
+          id,
+          itemId,
+          season,
+          episode,
+          watched: true,
+          watchCount: count,
+          watchedAt: latest?.watchedAt ?? now,
+          watchedPrecision: latest?.precision ?? 'day',
+          userRating: prev?.userRating,
+          skipped: false,
+          updatedAt: now,
+        })
+      }
+      // Watching an episode moves a watchlist title into "watching" (never touches
+      // completed/dropped — those are deliberate states).
+      const item = await db.trackedItems.get(itemId)
+      const promote = count > 0 && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
+      await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
+    },
+  )
   scheduleAutoSync()
 }
 
@@ -237,27 +290,37 @@ export async function skipEpisodes(
 ): Promise<void> {
   if (!eps.length) return
   const now = Date.now()
-  await db.transaction('rw', db.episodeStates, db.trackedItems, async () => {
-    for (const { season, episode } of eps) {
-      const id = episodeKey(itemId, season, episode)
-      const prev = await db.episodeStates.get(id)
-      await db.episodeStates.put({
-        id,
-        itemId,
-        season,
-        episode,
-        watched: false,
-        watchCount: 0,
-        watchedAt: undefined,
-        userRating: prev?.userRating,
-        skipped,
-        updatedAt: now,
-      })
-    }
-    const item = await db.trackedItems.get(itemId)
-    const promote = skipped && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
-    await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
-  })
+  await db.transaction(
+    'rw',
+    db.episodeStates,
+    db.watchEvents,
+    db.eventTombstones,
+    db.trackedItems,
+    async () => {
+      for (const { season, episode } of eps) {
+        const id = episodeKey(itemId, season, episode)
+        const prev = await db.episodeStates.get(id)
+        // Skipping (or un-skipping) leaves the episode unwatched, so drop its watches.
+        await tombstoneEvents(await episodeEvents(itemId, `${season}x${episode}`), now)
+        await db.episodeStates.put({
+          id,
+          itemId,
+          season,
+          episode,
+          watched: false,
+          watchCount: 0,
+          watchedAt: undefined,
+          watchedPrecision: undefined,
+          userRating: prev?.userRating,
+          skipped,
+          updatedAt: now,
+        })
+      }
+      const item = await db.trackedItems.get(itemId)
+      const promote = skipped && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
+      await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
+    },
+  )
   scheduleAutoSync()
 }
 
@@ -298,18 +361,28 @@ export async function clearWatchedEpisodes(itemId: string): Promise<number> {
   const watched = states.filter((s) => (s.watchCount ?? (s.watched ? 1 : 0)) > 0)
   if (watched.length === 0) return 0
   const now = Date.now()
-  await db.transaction('rw', db.episodeStates, db.trackedItems, async () => {
-    for (const s of watched) {
-      await db.episodeStates.put({
-        ...s,
-        watched: false,
-        watchCount: 0,
-        watchedAt: undefined,
-        updatedAt: now,
-      })
-    }
-    await db.trackedItems.update(itemId, { updatedAt: now })
-  })
+  await db.transaction(
+    'rw',
+    db.episodeStates,
+    db.watchEvents,
+    db.eventTombstones,
+    db.trackedItems,
+    async () => {
+      for (const s of watched) {
+        // Clearing a watch drops its events too (they're this episode's watch list).
+        await tombstoneEvents(await episodeEvents(itemId, `${s.season}x${s.episode}`), now)
+        await db.episodeStates.put({
+          ...s,
+          watched: false,
+          watchCount: 0,
+          watchedAt: undefined,
+          watchedPrecision: undefined,
+          updatedAt: now,
+        })
+      }
+      await db.trackedItems.update(itemId, { updatedAt: now })
+    },
+  )
   scheduleAutoSync()
   return watched.length
 }
@@ -344,12 +417,7 @@ export async function markAllAiredWatched(itemId: string): Promise<number> {
         userRating: prev?.userRating,
         updatedAt: now,
       })
-      await db.watchEvents.add({
-        itemId,
-        episodeId: `${e.season}x${e.episode}`,
-        watchedAt: now,
-        isRewatch: false,
-      })
+      await db.watchEvents.add(newWatchEvent(itemId, `${e.season}x${e.episode}`, now, false))
       marked++
     }
     await db.trackedItems.update(itemId, { updatedAt: now })
@@ -362,7 +430,7 @@ export async function markAllAiredWatched(itemId: string): Promise<number> {
 export async function markMovieWatched(itemId: string, isRewatch = false): Promise<void> {
   const now = Date.now()
   await db.transaction('rw', db.watchEvents, db.trackedItems, async () => {
-    await db.watchEvents.add({ itemId, episodeId: null, watchedAt: now, isRewatch })
+    await db.watchEvents.add(newWatchEvent(itemId, null, now, isRewatch))
     await db.trackedItems.update(itemId, {
       updatedAt: now,
       status: 'completed',
@@ -389,18 +457,59 @@ export async function clearEpisodeWatched(
 /** Undo a movie's watched state — remove its watch events and return it to the
  *  watchlist. Used by the Theatrical edition checkbox when you un-mark "seen". */
 export async function clearMovieWatched(itemId: string): Promise<void> {
-  await db.transaction('rw', db.watchEvents, db.trackedItems, async () => {
-    await db.watchEvents
+  const now = Date.now()
+  await db.transaction('rw', db.watchEvents, db.eventTombstones, db.trackedItems, async () => {
+    const gone = await db.watchEvents
       .where('itemId')
       .equals(itemId)
       .and((e) => e.episodeId === null)
-      .delete()
+      .toArray()
+    await db.watchEvents.bulkDelete(gone.map((e) => e.id!).filter((id) => id !== undefined))
+    // Tombstone each removed watch so the deletion propagates on sync instead of
+    // being resurrected from another device's copy of the (previously append-only) log.
+    await db.eventTombstones.bulkPut(
+      gone.filter((e) => e.uid).map((e) => ({ uid: e.uid as string, deletedAt: now })),
+    )
     await db.trackedItems.update(itemId, {
-      updatedAt: Date.now(),
+      updatedAt: now,
       status: 'watchlist',
       movieWatchedAt: undefined,
       movieWatchedPrecision: undefined,
     })
+  })
+  scheduleAutoSync()
+}
+
+/** Start/stop a show's rewatch pass (the cold-start flag; see TrackedItem). */
+export async function setRewatching(itemId: string, on: boolean): Promise<void> {
+  await db.trackedItems.update(itemId, { rewatching: on, updatedAt: Date.now() })
+  scheduleAutoSync()
+}
+
+/** Set (or clear, with '') a title's free-text note. */
+export async function setItemNote(itemId: string, note: string): Promise<void> {
+  await db.trackedItems.update(itemId, { note: note || undefined, updatedAt: Date.now() })
+  scheduleAutoSync()
+}
+
+/** Set (or clear, with '') an episode's note. Creates the episode-state row if the
+ *  episode has no state yet (you can note an episode you haven't watched). */
+export async function setEpisodeNote(
+  itemId: string,
+  season: number,
+  episode: number,
+  note: string,
+): Promise<void> {
+  const id = episodeKey(itemId, season, episode)
+  const now = Date.now()
+  await db.transaction('rw', db.episodeStates, db.trackedItems, async () => {
+    const prev = await db.episodeStates.get(id)
+    await db.episodeStates.put({
+      ...(prev ?? { id, itemId, season, episode, watched: false }),
+      note: note || undefined,
+      updatedAt: now,
+    })
+    await db.trackedItems.update(itemId, { updatedAt: now })
   })
   scheduleAutoSync()
 }
@@ -415,5 +524,231 @@ export async function setMovieWatchedDate(
     movieWatchedAt: watchedAt,
     movieWatchedPrecision: precision,
     updatedAt: Date.now(),
+  })
+}
+
+/** The movie's watch events (one row per watch/rewatch), oldest → newest. */
+async function movieEvents(itemId: string): Promise<WatchEvent[]> {
+  const rows = await db.watchEvents
+    .where('itemId')
+    .equals(itemId)
+    .and((e) => e.episodeId === null)
+    .toArray()
+  return rows.sort((a, b) => a.watchedAt - b.watchedAt)
+}
+
+/** Point the movie's denormalized "last on" date at its most recent remaining watch
+ *  (or clear it, returning the movie to the watchlist, when none are left). */
+async function resyncMovieHeadline(itemId: string, now: number): Promise<void> {
+  const events = await movieEvents(itemId)
+  if (events.length === 0) {
+    await db.trackedItems.update(itemId, {
+      updatedAt: now,
+      status: 'watchlist',
+      movieWatchedAt: undefined,
+      movieWatchedPrecision: undefined,
+    })
+    return
+  }
+  const latest = events[events.length - 1]
+  await db.trackedItems.update(itemId, {
+    updatedAt: now,
+    movieWatchedAt: latest.watchedAt,
+    movieWatchedPrecision: latest.precision ?? 'day',
+  })
+}
+
+/**
+ * Edit one watch's date (by its stable {@link WatchEvent.uid}), with day/month/year
+ * precision. The movie's "last on" date re-syncs to its newest remaining watch. The
+ * uid is preserved so the edit merges across devices by last-write-wins.
+ */
+export async function setWatchDate(
+  uid: string,
+  watchedAt: number,
+  precision: DatePrecision,
+  memo?: string,
+): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.watchEvents, db.episodeStates, db.trackedItems, async () => {
+    const ev = await db.watchEvents.where('uid').equals(uid).first()
+    if (!ev?.id) return
+    await db.watchEvents.update(ev.id, { watchedAt, precision, memo: memo || undefined, updatedAt: now })
+    if (ev.episodeId === null) await resyncMovieHeadline(ev.itemId, now)
+    else await resyncEpisodeHeadline(ev.itemId, ev.episodeId, now)
+  })
+  scheduleAutoSync()
+}
+
+/** Remove a single watch (by uid) — e.g. a mistaken rewatch — leaving the others.
+ *  Tombstoned so the removal propagates on sync; the "last on" date re-syncs. For an
+ *  episode's last watch, the episode is unwatched (and a completed show reopens). */
+export async function removeWatch(uid: string): Promise<void> {
+  const now = Date.now()
+  let reopenShow: string | null = null
+  await db.transaction(
+    'rw',
+    db.watchEvents,
+    db.eventTombstones,
+    db.episodeStates,
+    db.trackedItems,
+    async () => {
+      const ev = await db.watchEvents.where('uid').equals(uid).first()
+      if (!ev?.id) return
+      await db.watchEvents.delete(ev.id)
+      await db.eventTombstones.put({ uid, deletedAt: now })
+      if (ev.episodeId === null) {
+        await resyncMovieHeadline(ev.itemId, now)
+      } else {
+        const { unwatched } = await resyncEpisodeHeadline(ev.itemId, ev.episodeId, now)
+        await db.trackedItems.update(ev.itemId, { updatedAt: now })
+        if (unwatched) {
+          const item = await db.trackedItems.get(ev.itemId)
+          if (item?.status === 'completed') reopenShow = ev.itemId
+        }
+      }
+    },
+  )
+  if (reopenShow) await setStatus(reopenShow, 'watching')
+  scheduleAutoSync()
+}
+
+/**
+ * Reconcile a legacy movie whose editable "last on" date (movieWatchedAt) was set
+ * before per-watch editing existed and so drifted from its single watch event. Only
+ * touches a movie with exactly one watch (unambiguous); multi-watch legacy titles
+ * are left to settle on first edit. A no-op once they agree, so it's safe to call
+ * whenever the movie's watch card renders.
+ */
+export async function reconcileMovieWatches(itemId: string): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.watchEvents, db.trackedItems, async () => {
+    const item = await db.trackedItems.get(itemId)
+    if (!item || item.movieWatchedAt == null) return
+    const events = await movieEvents(itemId)
+    if (events.length !== 1) return
+    const ev = events[0]
+    const p = item.movieWatchedPrecision ?? 'day'
+    if (ev.id && (ev.watchedAt !== item.movieWatchedAt || (ev.precision ?? 'day') !== p)) {
+      await db.watchEvents.update(ev.id, { watchedAt: item.movieWatchedAt, precision: p, updatedAt: now })
+    }
+  })
+}
+
+// --- Episode watches -------------------------------------------------------
+// Episode watch events were an append-only log kept only for history (nothing read
+// them but stats, which use episodeStates). To let an episode's watches be listed
+// and edited like a movie's, the events for a given episode are reconciled to its
+// `watchCount`, and the episode's "watched on" date mirrors its newest watch.
+
+/** One episode's watch events (oldest → newest). */
+async function episodeEvents(itemId: string, episodeId: string): Promise<WatchEvent[]> {
+  const rows = await db.watchEvents
+    .where('itemId')
+    .equals(itemId)
+    .and((e) => e.episodeId === episodeId)
+    .toArray()
+  return rows.sort((a, b) => a.watchedAt - b.watchedAt)
+}
+
+/** Delete the given watch events and tombstone them (so the removal syncs). */
+async function tombstoneEvents(events: WatchEvent[], now: number): Promise<void> {
+  const ids = events.map((e) => e.id).filter((id): id is number => id != null)
+  if (ids.length) await db.watchEvents.bulkDelete(ids)
+  const tombs = events.filter((e) => e.uid).map((e) => ({ uid: e.uid as string, deletedAt: now }))
+  if (tombs.length) await db.eventTombstones.bulkPut(tombs)
+}
+
+/** Point an episode's state (watchCount + "watched on") at its current events —
+ *  unwatching it when the last one is gone. Must run inside a rw transaction over
+ *  episodeStates + watchEvents. Returns whether the episode ended up unwatched. */
+async function resyncEpisodeHeadline(
+  itemId: string,
+  episodeId: string,
+  now: number,
+): Promise<{ unwatched: boolean }> {
+  const [seasonStr, episodeStr] = episodeId.split('x')
+  const season = Number(seasonStr)
+  const episode = Number(episodeStr)
+  const id = episodeKey(itemId, season, episode)
+  const prev = await db.episodeStates.get(id)
+  const events = await episodeEvents(itemId, episodeId)
+  if (events.length === 0) {
+    await db.episodeStates.put({
+      id,
+      itemId,
+      season,
+      episode,
+      watched: false,
+      watchCount: 0,
+      watchedAt: undefined,
+      watchedPrecision: undefined,
+      userRating: prev?.userRating,
+      skipped: prev?.skipped ?? false,
+      updatedAt: now,
+    })
+    return { unwatched: true }
+  }
+  const latest = events[events.length - 1]
+  await db.episodeStates.put({
+    id,
+    itemId,
+    season,
+    episode,
+    watched: true,
+    watchCount: events.length,
+    watchedAt: latest.watchedAt,
+    watchedPrecision: latest.precision ?? 'day',
+    userRating: prev?.userRating,
+    skipped: false,
+    updatedAt: now,
+  })
+  return { unwatched: false }
+}
+
+/**
+ * Reconcile one episode's watch events to its current `watchCount`, so the Select-
+ * date dialog lists exactly the episode's watches (no stale rows left by an earlier
+ * unwatch, no missing rows). Prunes extras (tombstoned), back-fills any shortfall at
+ * the recorded date, and adopts a legacy edited "watched on" date onto a sole watch.
+ * A no-op once they agree, so it's safe to call whenever the episode page renders.
+ */
+export async function reconcileEpisodeWatches(
+  itemId: string,
+  season: number,
+  episode: number,
+): Promise<void> {
+  const episodeId = `${season}x${episode}`
+  const id = episodeKey(itemId, season, episode)
+  const now = Date.now()
+  await db.transaction('rw', db.episodeStates, db.watchEvents, db.eventTombstones, async () => {
+    const state = await db.episodeStates.get(id)
+    if (!state?.watched) return
+    const n = state.watchCount ?? 1
+    const events = await episodeEvents(itemId, episodeId)
+    if (events.length > n) {
+      await tombstoneEvents(events.slice(0, events.length - n), now)
+    } else if (events.length < n) {
+      // Fabricate the missing watches at the recorded date (spaced by 1ms so each
+      // gets a distinct uid; newest lands on the recorded date).
+      const base = state.watchedAt ?? now
+      const p = state.watchedPrecision ?? 'day'
+      for (let k = events.length; k < n; k++) {
+        await db.watchEvents.add(newWatchEvent(itemId, episodeId, base - (n - 1 - k), k > 0, p))
+      }
+    }
+    // A single watch adopts the (possibly edited) recorded date, mirroring movies.
+    const after = await episodeEvents(itemId, episodeId)
+    if (after.length === 1 && state.watchedAt != null) {
+      const ev = after[0]
+      const p = state.watchedPrecision ?? 'day'
+      if (ev.id && (ev.watchedAt !== state.watchedAt || (ev.precision ?? 'day') !== p)) {
+        await db.watchEvents.update(ev.id, {
+          watchedAt: state.watchedAt,
+          precision: p,
+          updatedAt: now,
+        })
+      }
+    }
   })
 }
