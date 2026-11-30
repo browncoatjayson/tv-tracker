@@ -61,6 +61,13 @@ jobs:
           # worker/README.md. Add as repo secrets VITE_VAPID_PUBLIC / VITE_PUSH_API.
           VITE_VAPID_PUBLIC: ${{ secrets.VITE_VAPID_PUBLIC }}
           VITE_PUSH_API: ${{ secrets.VITE_PUSH_API }}
+          # Help menu feedback (worker-feedback). When VITE_SUPPORT_ENDPOINT is set,
+          # Report a problem / Request a feature POST to the worker (which files a
+          # GitHub issue); unset, they fall back to a pre-filled mailto. Add as repo
+          # secret VITE_SUPPORT_ENDPOINT. VITE_SUPPORT_EMAIL overrides the default
+          # support address (optional). Add as VITE_SUPPORT_EMAIL.
+          VITE_SUPPORT_ENDPOINT: ${{ secrets.VITE_SUPPORT_ENDPOINT }}
+          VITE_SUPPORT_EMAIL: ${{ secrets.VITE_SUPPORT_EMAIL }}
         run: npm run build
 
       - uses: actions/upload-pages-artifact@v5
