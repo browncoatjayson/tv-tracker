@@ -1,5 +1,11 @@
 import { db } from './db'
 import { applyExtrasPayload, buildExtrasPayload } from './extras'
+import {
+  getAppearanceBackup,
+  getAppearanceUpdatedAt,
+  restoreAppearance,
+  type AppearanceBackup,
+} from './prefs'
 import { watchUid } from './watchEventId'
 import type {
   CachedEpisode,
@@ -34,7 +40,10 @@ const UNSYNCED_BADGES = new Set<string>()
 // v7 adds `lists` (+ `listTombstones`) and `profile` — custom lists with their
 // images and the profile avatar/backdrop. These sync to Drive as their own file
 // (keeping routine syncs small) and are embedded only in the full manual export.
-export const BACKUP_VERSION = 7 as const
+// v8 adds `appearance` (theme/font/nav-icon prefs) so a device's look follows the
+// user and survives a cache clear + Drive restore. It's a single last-write-wins
+// record carried in the small core file. Older files omit it (left untouched).
+export const BACKUP_VERSION = 8 as const
 
 export interface BackupData {
   app: 'tv-tracker'
@@ -65,6 +74,10 @@ export interface BackupData {
   profile?: ProfileData
   /** Cached title metadata — movie editions + music (absent in older backups). */
   titleMeta?: TitleMeta[]
+  /** Appearance prefs (theme/font/nav icons), last-write-wins by its own
+   *  updatedAt. Carried in the core file so settings follow the user; absent in
+   *  pre-v8 backups (then local prefs are left untouched). */
+  appearance?: AppearanceBackup
 }
 
 /**
@@ -111,6 +124,9 @@ export async function buildBackup(includeCache = true): Promise<BackupData> {
     favoriteServices,
     badges: badges.filter((b) => !UNSYNCED_BADGES.has(b.id)),
     episodeCache,
+    // Tiny, so it rides in the core file (synced on every change) — unlike the
+    // extras, which split off to keep routine pushes small.
+    appearance: getAppearanceBackup(),
     ...(extras
       ? {
           lists: extras.lists,
@@ -254,6 +270,16 @@ export async function applyBackup(data: BackupData, mode: ImportMode): Promise<v
       }
     },
   )
+
+  // Appearance prefs (localStorage, not Dexie). On a replace/sync-apply the merged
+  // record is written as-is (mergeBackups already picked the winner); on a manual
+  // merge import, only a newer record overrides the local one. Absent = leave the
+  // local look untouched (so an old backup / core-only file never resets it).
+  if (data.appearance) {
+    if (mode === 'replace' || (data.appearance.updatedAt ?? 0) > getAppearanceUpdatedAt()) {
+      restoreAppearance(data.appearance)
+    }
+  }
 
   // Custom lists + profile ride along only in the full (manual) backup; a
   // core-only sync file won't carry them, so apply them only when present.
@@ -428,6 +454,15 @@ export function mergeBackups(a: BackupData, b: BackupData): BackupData {
     episodeCache.set(ep.id, ep)
   }
 
+  // Appearance: whole-record last-write-wins by updatedAt (ties → b, the remote,
+  // matching the convention above). Undefined when neither side carries it.
+  const appearance =
+    a.appearance && b.appearance
+      ? (b.appearance.updatedAt ?? 0) >= (a.appearance.updatedAt ?? 0)
+        ? b.appearance
+        : a.appearance
+      : (b.appearance ?? a.appearance)
+
   return {
     app: 'tv-tracker',
     version: BACKUP_VERSION,
@@ -441,5 +476,6 @@ export function mergeBackups(a: BackupData, b: BackupData): BackupData {
     favoriteServices: [...services.values()],
     badges: [...badges.values()],
     episodeCache: hasCache ? [...episodeCache.values()] : undefined,
+    appearance,
   }
 }

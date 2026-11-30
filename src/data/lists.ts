@@ -39,15 +39,6 @@ export async function createList(name = '', description = ''): Promise<CustomLis
   return list
 }
 
-export async function getList(id: string): Promise<CustomList | undefined> {
-  return db.lists.get(id)
-}
-
-/** All lists, most recently updated first (for the Stats row). */
-export async function getAllLists(): Promise<CustomList[]> {
-  return db.lists.orderBy('updatedAt').reverse().toArray()
-}
-
 /**
  * Update a list's editable metadata. Pass only what changed. `banner: null`
  * clears the banner; omit `banner` to leave it untouched.

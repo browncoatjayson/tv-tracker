@@ -10,6 +10,24 @@ export default defineConfig({
   // The deploy workflow sets VITE_BASE automatically from the repo name,
   // so you never have to hardcode it here.
   base: process.env.VITE_BASE ?? '/',
+  // Build timestamp, surfaced in feedback reports (see data/support.ts) so a bug
+  // report says which build the reporter is on. JSON.stringify makes it a string
+  // literal in the bundle.
+  define: {
+    __APP_BUILD__: JSON.stringify(new Date().toISOString()),
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep the React runtime in its own chunk so app-code edits don't bust it
+        // for returning visitors (Dexie, react-query and jszip already split out
+        // automatically). Route views are split via React.lazy in App.tsx.
+        manualChunks(id) {
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react'
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({

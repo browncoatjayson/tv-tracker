@@ -4,6 +4,7 @@ import DriveSync from '../components/DriveSync'
 import TraktConnect from '../components/TraktConnect'
 import ImportTracker from '../components/ImportTracker'
 import AppearanceSettings from '../components/AppearanceSettings'
+import HelpMenu from '../components/HelpMenu'
 import EpisodeIndex from '../components/EpisodeIndex'
 import NotificationsSettings from '../components/NotificationsSettings'
 import FavoriteServicesSettings from '../components/FavoriteServicesSettings'
@@ -37,17 +38,17 @@ export default function Settings() {
   return (
     <div className="settings">
       <section className="card">
-        <h2>About</h2>
+        <div className="card__head">
+          <h2>About</h2>
+          {/* Lightbulb: support actions + legal/info links live in this menu. */}
+          <HelpMenu />
+        </div>
         <p className="muted">
           TV Tracker — a personal, offline-first replacement for TV Time. Metadata from TMDB and
           TVmaze (air times), reviews from Trakt, sports from ESPN, and detail pages link to IMDb.
         </p>
         <p className="muted">
           This product uses the TMDB API but is not endorsed or certified by TMDB.
-        </p>
-        <p className="muted">
-          <a href="/privacy.html">Privacy policy</a> · <a href="/terms.html">Terms</a> ·{' '}
-          <a href="/attributions.html">Attributions</a>
         </p>
       </section>
 

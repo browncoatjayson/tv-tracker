@@ -16,15 +16,6 @@ import type { MovieEdition, MusicTrack, TitleMeta } from './types'
 // Everything here syncs inside the extras payload (see data/extras.ts).
 // ---------------------------------------------------------------------------
 
-/** Meta key for a single episode's music, etc. */
-export function episodeMetaKey(itemId: string, season: number, episode: number): string {
-  return `episode:${itemId}:${season}:${episode}`
-}
-
-export async function getTitleMeta(id: string): Promise<TitleMeta | undefined> {
-  return db.titleMeta.get(id)
-}
-
 /** Live-read a title's cached metadata (null until loaded / when absent). */
 export function useTitleMeta(id: string | undefined): TitleMeta | null | undefined {
   return useLiveQuery(async () => (id ? ((await db.titleMeta.get(id)) ?? null) : null), [id])

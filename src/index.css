@@ -67,13 +67,31 @@
   font-display: swap;
   src: url('./fonts/opendyslexic-700.woff2') format('woff2');
 }
+/* Bundled rounded face for the "Rounded" font option. The OS rounded fonts (SF
+   Pro Rounded, Segoe UI Variable) win where present; Nunito guarantees a rounded
+   look on platforms without one — notably Android, where the stack would
+   otherwise fall through to Roboto and look identical to "System". */
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/nunito-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/nunito-700.woff2') format('woff2');
+}
 
 :root[data-font='serif'] {
   --app-font: Georgia, Cambria, 'Times New Roman', Times, serif;
 }
 :root[data-font='rounded'] {
-  --app-font: ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Varela Round',
-    system-ui, sans-serif;
+  --app-font: ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Nunito',
+    'Varela Round', system-ui, sans-serif;
 }
 :root[data-font='mono'] {
   --app-font: ui-monospace, 'Cascadia Code', 'SF Mono', 'Segoe UI Mono', Menlo, Consolas,
@@ -794,6 +812,146 @@ a:hover {
 .appr-seg__icon svg {
   display: block;
 }
+
+/* ---- Help & ideas menu (Settings → About) -------------------------------- */
+/* Card header row: title on the left, the lightbulb Help button on the right. */
+.card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.card__head h2 {
+  margin: 0;
+}
+.help-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--surface-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+.help-btn:hover,
+.help-btn--active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* Dropdown anchored under the button, right-aligned (modelled on .sort-menu). */
+.help-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 210px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--surface-2);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.help-menu__label {
+  padding: 6px 10px 2px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.help-menu__item {
+  display: block;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+.help-menu__item:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.help-menu__sep {
+  border: none;
+  border-top: 1px solid var(--surface-2);
+  margin: 6px 4px;
+}
+
+/* ---- Feedback dialog (Report a problem / Request a feature) --------------- */
+.feedback__text {
+  width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--surface-2);
+  border-radius: var(--radius);
+  padding: 10px;
+  font: inherit;
+  resize: vertical;
+  min-height: 96px;
+}
+.feedback__text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.feedback__attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--muted);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.feedback__attach:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.feedback__shot {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+.feedback__shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: var(--radius);
+  border: 1px solid var(--surface-2);
+}
+.feedback__shot-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger, #e5534b);
+  color: #fff;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
 select,
 input[type='file'] {
   background: var(--surface-2);

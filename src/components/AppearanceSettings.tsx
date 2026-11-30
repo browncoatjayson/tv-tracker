@@ -9,6 +9,7 @@ import {
   type IconSetPref,
   type ThemePref,
 } from '../data/prefs'
+import { scheduleAutoSync } from '../data/autoSync'
 import NavTabIcon from './NavTabIcon'
 
 // Settings → Appearance: theme (light/dark), UI font, and nav icon set. All are
@@ -24,10 +25,10 @@ const THEME_OPTS: { value: ThemePref; label: string }[] = [
 const FONT_OPTS: { value: FontPref; label: string; preview: string }[] = [
   { value: 'system', label: 'System', preview: 'system-ui, sans-serif' },
   { value: 'serif', label: 'Serif', preview: 'Georgia, Cambria, serif' },
-  { value: 'rounded', label: 'Rounded', preview: "ui-rounded, 'SF Pro Rounded', 'Varela Round', system-ui, sans-serif" },
+  { value: 'rounded', label: 'Rounded', preview: "ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Nunito', 'Varela Round', system-ui, sans-serif" },
   { value: 'mono', label: 'Mono', preview: "ui-monospace, Menlo, Consolas, monospace" },
-  { value: 'dyslexic', label: 'OpenDyslexic', preview: "'OpenDyslexic', system-ui, sans-serif" },
-  { value: 'hyperlegible', label: 'Atkinson Hyperlegible', preview: "'Atkinson Hyperlegible', system-ui, sans-serif" },
+  { value: 'hyperlegible', label: 'Legible', preview: "'Atkinson Hyperlegible', system-ui, sans-serif" },
+  { value: 'dyslexic', label: 'Dyslexic', preview: "'OpenDyslexic', system-ui, sans-serif" },
 ]
 
 const ICON_OPTS: { value: IconSetPref; label: string }[] = [
@@ -44,7 +45,10 @@ export default function AppearanceSettings() {
   return (
     <section className="card">
       <h2>Appearance</h2>
-      <p className="muted">Personalize how TV Tracker looks on this device.</p>
+      <p className="muted">
+        Personalize how TV Tracker looks. Your choices follow you across devices when Drive sync is
+        on.
+      </p>
 
       <div className="field">
         <span className="field__label">Theme</span>
@@ -55,7 +59,10 @@ export default function AppearanceSettings() {
               type="button"
               className={`appr-seg__btn${theme === o.value ? ' appr-seg__btn--active' : ''}`}
               aria-pressed={theme === o.value}
-              onClick={() => setTheme(o.value)}
+              onClick={() => {
+                setTheme(o.value)
+                scheduleAutoSync()
+              }}
             >
               {o.label}
             </button>
@@ -72,10 +79,13 @@ export default function AppearanceSettings() {
               type="button"
               className={`appr-seg__btn${font === o.value ? ' appr-seg__btn--active' : ''}`}
               aria-pressed={font === o.value}
-              // OpenDyslexic is much wider/airier; nudge its label down so all six
-              // options fit on two rows instead of wrapping to a third.
-              style={{ fontFamily: o.preview, fontSize: o.value === 'dyslexic' ? '0.8rem' : undefined }}
-              onClick={() => setFont(o.value)}
+              // Preview each option in its own face (bundled faces load via
+              // @font-face in index.css).
+              style={{ fontFamily: o.preview }}
+              onClick={() => {
+                setFont(o.value)
+                scheduleAutoSync()
+              }}
             >
               {o.label}
             </button>
@@ -92,7 +102,10 @@ export default function AppearanceSettings() {
               type="button"
               className={`appr-seg__btn appr-seg__btn--icon${iconSet === o.value ? ' appr-seg__btn--active' : ''}`}
               aria-pressed={iconSet === o.value}
-              onClick={() => setIconSet(o.value)}
+              onClick={() => {
+                setIconSet(o.value)
+                scheduleAutoSync()
+              }}
             >
               <span className="appr-seg__icon" aria-hidden="true">
                 {o.value === 'emoji' ? '📺' : <NavTabIcon name="library" set={o.value} />}

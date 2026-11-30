@@ -24,7 +24,18 @@ interface ImportMetaEnv {
   /** Anonymous usage-stats worker URL. When set, the app sends a once-per-day,
    *  PII-free "active install" ping (see worker-stats/). Unset = no ping. */
   readonly VITE_STATS_API?: string
+  /** Feedback worker URL (see worker-feedback/). When set, Report-a-problem and
+   *  feature-request submissions POST here (which files a GitHub issue). Unset =
+   *  the forms fall back to opening a pre-filled email. */
+  readonly VITE_SUPPORT_ENDPOINT?: string
+  /** Support email for the "Contact support" link and the mailto fallback.
+   *  Defaults to the project's support address when unset. */
+  readonly VITE_SUPPORT_EMAIL?: string
 }
+
+/** Build timestamp (ISO), injected by Vite `define`. Included in feedback reports
+ *  so a bug can be tied to which build the reporter is running. */
+declare const __APP_BUILD__: string
 
 interface ImportMeta {
   readonly env: ImportMetaEnv

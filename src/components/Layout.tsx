@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { db } from '../data/db'
 import { startIndexing, useIndexProgress } from '../data/episodeIndex'
@@ -87,8 +87,11 @@ export default function Layout() {
       </header>
 
       <main className="app-main">
-        {/* Child route renders here. */}
-        <Outlet />
+        {/* Child route renders here. Each view is lazy-loaded (see App), so a
+            brief fallback shows while its chunk arrives on first navigation. */}
+        <Suspense fallback={<p className="muted">Loading…</p>}>
+          <Outlet />
+        </Suspense>
       </main>
 
       {needsReauth && <DriveReauthPrompt onDone={() => setNeedsReauth(false)} />}
