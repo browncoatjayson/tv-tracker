@@ -2082,6 +2082,29 @@ input[type='file'] {
   align-items: center;
   gap: 8px;
 }
+/* The "stop rewatch" × on the Rewatching pill — inherits the badge colour, so it
+   reads as part of the pill rather than a separate control. */
+.show-detail__rewatch-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: -2px -2px -2px 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.show-detail__rewatch-x:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
 .show-detail__status {
   max-width: 260px;
 }

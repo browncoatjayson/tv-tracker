@@ -27,6 +27,7 @@ import {
   clearWatchedEpisodes,
   markAllAiredWatched,
   markEpisode,
+  endRewatch,
   removeItem,
   setEpisodeSkipped,
   setEpisodeWatchCount,
@@ -46,7 +47,7 @@ import Gallery from '../components/Gallery'
 import Recommendations from '../components/Recommendations'
 import Related from '../components/Related'
 import SplitButton from '../components/SplitButton'
-import { markWatchedWithCatchUp } from '../utils/watchActions'
+import { markWatchedWithCatchUp, rewatchWithCatchUp } from '../utils/watchActions'
 import { appConfirm } from '../utils/confirm'
 import { airsToday, clockTime, earlierDate, hasAiredByEarliest } from '../utils/airTime'
 import { useShowAirdates, useShowAirstamps } from '../hooks/useShowAirstamps'
@@ -550,13 +551,24 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
                 (rewatching ? (
                   <span className="badge badge--ok show-detail__rewatching">
                     Rewatching · pass {completedPasses + 1}
-                    {/* Before any episode of the pass is marked you can back out
-                        cleanly; once marked, unticking the episodes abandons it. */}
-                    {!passInProgress && (
-                      <button className="link-btn" onClick={() => void setRewatching(itemId, false)}>
-                        cancel
-                      </button>
-                    )}
+                    {/* Stop the rewatch: any episodes re-watched this pass drop back
+                        to the baseline and the show returns to Completed. A new
+                        rewatch can be started again later. */}
+                    <button
+                      className="show-detail__rewatch-x"
+                      aria-label="Stop rewatch"
+                      title="Stop rewatch"
+                      onClick={async () => {
+                        const ok = await appConfirm(
+                          passInProgress
+                            ? `Stop this rewatch? Episodes you re-watched in pass ${completedPasses + 1} will be cleared.`
+                            : 'Stop this rewatch?',
+                        )
+                        if (ok) void endRewatch(itemId, completedPasses)
+                      }}
+                    >
+                      ×
+                    </button>
                   </span>
                 ) : (
                   <button
@@ -723,12 +735,24 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
                             checked={checked}
                             onChange={() => {
                               if (rewatching) {
-                                void setEpisodeWatchCount(
-                                  item.id,
-                                  ep.season_number,
-                                  ep.episode_number,
-                                  inCurrentPass ? completedPasses : completedPasses + 1,
-                                )
+                                if (inCurrentPass) {
+                                  // Un-mark: drop this episode back to the baseline.
+                                  void setEpisodeWatchCount(
+                                    item.id,
+                                    ep.season_number,
+                                    ep.episode_number,
+                                    completedPasses,
+                                  )
+                                } else {
+                                  // Re-watch into the pass, offering to catch up any
+                                  // earlier episodes not yet re-watched this pass.
+                                  void rewatchWithCatchUp(
+                                    item.id,
+                                    ep.season_number,
+                                    ep.episode_number,
+                                    completedPasses,
+                                  )
+                                }
                               } else if (everWatched) {
                                 void markEpisode(item.id, ep.season_number, ep.episode_number, false)
                               } else {

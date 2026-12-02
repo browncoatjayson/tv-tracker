@@ -8,7 +8,7 @@ import { leagueByKey } from '../api/espn'
 import { sportAirState } from '../data/sports'
 import { getTvmazeEpisodesByImdb } from '../api/tvmaze'
 import { airsToday, compactAirTime, earlierDate, hasAiredByEarliest, hasAiredByTime } from '../utils/airTime'
-import { markEpisode, markMovieWatched, seenState, setItemMeta, toggleFavorite } from '../data/library'
+import { markEpisode, markMovieWatched, seenState, setEpisodeWatchCount, setItemMeta, toggleFavorite } from '../data/library'
 import { getTvDetailsCached } from '../data/episodeCache'
 import { fetchMovieMusic } from '../data/titleMeta'
 import type {
@@ -313,11 +313,56 @@ export default function Library() {
   const sportIds = new Set(
     (items ?? []).filter((i) => i.mediaType === 'sport').map((i) => i.id),
   )
-  const watchingKey = watchingIds.join('|')
+
+  // A completed show can be mid-rewatch: it keeps status 'completed', but we want
+  // it back in "Watching" with its next un-rewatched episode. Detect that from the
+  // episode counts of every completed show (cheap — the app already loads the full
+  // states table for badges). A pass is on when either the cold-start flag is set,
+  // or some episode has been seen more times than the baseline (min) count.
+  const completedShowIds = (items ?? [])
+    .filter((i) => i.status === 'completed' && i.mediaType === 'show')
+    .map((i) => i.id)
+  const completedKey = completedShowIds.join('|')
+  const completedStates = useLiveQuery<EpisodeState[]>(
+    () =>
+      completedShowIds.length
+        ? db.episodeStates.where('itemId').anyOf(completedShowIds).toArray()
+        : Promise.resolve([] as EpisodeState[]),
+    [completedKey],
+  )
+  // itemId → baseline (completed-pass count) for shows with an active rewatch.
+  const rewatchBaseline = new Map<string, number>()
+  {
+    const flagById = new Map((items ?? []).map((i) => [i.id, i.rewatching]))
+    const byItem = new Map<string, EpisodeState[]>()
+    for (const s of completedStates ?? []) {
+      if (!s.watched) continue
+      const arr = byItem.get(s.itemId) ?? []
+      arr.push(s)
+      byItem.set(s.itemId, arr)
+    }
+    for (const [id, arr] of byItem) {
+      let min = Infinity
+      let max = 0
+      for (const s of arr) {
+        const c = s.watchCount ?? 1
+        if (c < min) min = c
+        if (c > max) max = c
+      }
+      const baseline = min === Infinity ? 0 : min
+      if (max > baseline || flagById.get(id)) rewatchBaseline.set(id, baseline)
+    }
+  }
+  const rewatchingIds = new Set(rewatchBaseline.keys())
+
+  // Episode cards (next-episode strip) cover both the watching shows and any
+  // completed show mid-rewatch.
+  const cardIds = [...watchingIds, ...rewatchingIds]
+  const watchingKey = cardIds.join('|')
   const watchingEpisodes = useLiveQuery<CachedEpisode[]>(
     () =>
-      watchingIds.length
-        ? db.episodeCache.where('itemId').anyOf(watchingIds).toArray()
+      cardIds.length
+        ? db.episodeCache.where('itemId').anyOf(cardIds).toArray()
         : Promise.resolve([] as CachedEpisode[]),
     [watchingKey],
   )
@@ -326,7 +371,7 @@ export default function Library() {
       watchingIds.length
         ? db.episodeStates.where('itemId').anyOf(watchingIds).toArray()
         : Promise.resolve([] as EpisodeState[]),
-    [watchingKey],
+    [watchingIds.join('|')],
   )
   // Precise air times (from TVmaze) for the watching shows, so the next-episode
   // strip can tell "airs later today" from "already aired". Matched by IMDb id,
@@ -367,6 +412,12 @@ export default function Library() {
   const watchedEpKeys = new Set(
     (watchingStates ?? []).filter((s) => s.watched).map((s) => `${s.itemId}:${s.season}:${s.episode}`),
   )
+  // Per-episode state for rewatching shows, so the next-episode strip can tell a
+  // not-yet-rewatched episode (count at the baseline) from one already seen again.
+  const rewatchStateByKey = new Map<string, EpisodeState>()
+  for (const s of completedStates ?? []) {
+    if (rewatchingIds.has(s.itemId)) rewatchStateByKey.set(`${s.itemId}:${s.season}:${s.episode}`, s)
+  }
   const epByItem = new Map<string, CachedEpisode[]>()
   for (const e of watchingEpisodes ?? []) {
     if (e.season === 0) continue // skip specials
@@ -389,12 +440,23 @@ export default function Library() {
   // isn't really upcoming, so it shouldn't become the "next game" card.
   const isUnairedSportAnomaly = (itemId: string, e: CachedEpisode): boolean =>
     sportIds.has(itemId) && sportAirState(e.airDate, e.completed) === 'unaired'
-  const nextUnwatched = (itemId: string): CachedEpisode | null =>
-    sortedEps(itemId).find(
-      (e) =>
-        !watchedEpKeys.has(`${e.itemId}:${e.season}:${e.episode}`) &&
-        !isUnairedSportAnomaly(itemId, e),
-    ) ?? null
+  const nextUnwatched = (itemId: string): CachedEpisode | null => {
+    const baseline = rewatchBaseline.get(itemId)
+    return (
+      sortedEps(itemId).find((e) => {
+        if (isUnairedSportAnomaly(itemId, e)) return false
+        const key = `${e.itemId}:${e.season}:${e.episode}`
+        // Rewatch: the next episode is the first aired, non-skipped one still at
+        // the baseline count (not yet re-watched this pass).
+        if (baseline != null) {
+          const st = rewatchStateByKey.get(key)
+          if (st?.skipped) return false
+          return (st?.watchCount ?? (st?.watched ? 1 : 0)) <= baseline
+        }
+        return !watchedEpKeys.has(key)
+      }) ?? null
+    )
+  }
   // The next episode still to air — used when filtering to upcoming, so the card
   // answers "when's it back?" instead of pointing at an already-aired episode.
   // (Past-dated sport anomalies are already excluded: their date has passed.)
@@ -495,6 +557,9 @@ export default function Library() {
   // still to air (not the next unwatched one, which may already be out).
   const upcomingOnly = parsed.released.length === 1 && parsed.released[0] === 'upcoming'
   const pickNextEp = upcomingOnly ? nextUpcoming : nextUnwatched
+  // For a show mid-rewatch, the card's ✓ bumps the next episode into the current
+  // pass (baseline + 1) rather than a plain mark. undefined = not rewatching.
+  const rewatchBaselineOf = (id: string): number | undefined => rewatchBaseline.get(id)
 
   // Fallback for the Watching card: a show kept out of Hiatus because its next
   // episode is coming soon (nextAirDate) but not yet in the episode cache would
@@ -596,13 +661,21 @@ export default function Library() {
       })
   }
   for (const status of STATUS_ORDER) {
-    const group = matched.filter((i) => i.status === status && (searching || !i.favorite))
-    if (group.length === 0) continue
+    let group = matched.filter((i) => i.status === status && (searching || !i.favorite))
     if (status === 'watching') {
+      // Completed shows mid-rewatch rejoin Watching (they keep status 'completed')
+      // so the next un-rewatched episode is front-and-centre. Select both in one
+      // pass over `matched` so they stay interleaved in the active sort order,
+      // rather than appended after the genuinely-watching titles.
+      const combined = matched.filter(
+        (i) =>
+          (i.status === 'watching' || rewatchingIds.has(i.id)) && (searching || !i.favorite),
+      )
+      if (combined.length === 0) continue
       // Pull caught-up returning shows out of Watching into their own "In Hiatus"
       // section (right after Watching) to declutter the list of things to watch.
-      const active = group.filter((i) => !hiatusIds.has(i.id))
-      const paused = group.filter((i) => hiatusIds.has(i.id))
+      const active = combined.filter((i) => !hiatusIds.has(i.id))
+      const paused = combined.filter((i) => hiatusIds.has(i.id))
       if (active.length > 0) {
         sections.push({ key: 'watching', label: 'Watching', items: active })
       }
@@ -616,6 +689,9 @@ export default function Library() {
       }
       continue
     }
+    // A completed show mid-rewatch shows under Watching instead, not here.
+    if (status === 'completed') group = group.filter((i) => !rewatchingIds.has(i.id))
+    if (group.length === 0) continue
     sections.push({
       key: status,
       label: STATUS_LABEL[status],
@@ -687,6 +763,7 @@ export default function Library() {
               hidden={hidden.has(sec.key)}
               onToggleHidden={toggleHidden}
               pickNextEp={pickNextEp}
+              rewatchBaselineOf={rewatchBaselineOf}
               scheduledAir={scheduledAir}
               airstampOf={airstampOf}
               airdateOf={airdateOf}
@@ -746,6 +823,7 @@ function FullSection({
   hidden,
   onToggleHidden,
   pickNextEp,
+  rewatchBaselineOf,
   scheduledAir,
   airstampOf,
   airdateOf,
@@ -754,6 +832,7 @@ function FullSection({
   hidden: boolean
   onToggleHidden: (key: string, v: boolean) => void
   pickNextEp: (id: string) => CachedEpisode | null
+  rewatchBaselineOf: (id: string) => number | undefined
   scheduledAir: (i: TrackedItem) => string | undefined
   airstampOf: (itemId: string, season: number, episode: number) => string | undefined
   airdateOf: (itemId: string, season: number, episode: number) => string | undefined
@@ -783,6 +862,7 @@ function FullSection({
         <WatchingGrid
           items={sec.items}
           pickNextEp={pickNextEp}
+          rewatchBaselineOf={rewatchBaselineOf}
           scheduledAir={scheduledAir}
           airstampOf={airstampOf}
           airdateOf={airdateOf}
@@ -1000,6 +1080,7 @@ function SortMenu({ sort, onChange }: { sort: SortKey; onChange: (s: SortKey) =>
 function WatchingGrid({
   items,
   pickNextEp,
+  rewatchBaselineOf,
   scheduledAir,
   airstampOf,
   airdateOf,
@@ -1007,6 +1088,7 @@ function WatchingGrid({
 }: {
   items: TrackedItem[]
   pickNextEp: (id: string) => CachedEpisode | null
+  rewatchBaselineOf: (id: string) => number | undefined
   scheduledAir: (i: TrackedItem) => string | undefined
   airstampOf: (itemId: string, season: number, episode: number) => string | undefined
   airdateOf: (itemId: string, season: number, episode: number) => string | undefined
@@ -1034,6 +1116,7 @@ function WatchingGrid({
             <ItemStrip
               item={item}
               pickNextEp={pickNextEp}
+              rewatchBaseline={rewatchBaselineOf(item.id)}
               scheduledAir={scheduledAir}
               airstampOf={airstampOf}
               airdateOf={airdateOf}
@@ -1052,12 +1135,15 @@ function WatchingGrid({
 function ItemStrip({
   item,
   pickNextEp,
+  rewatchBaseline,
   scheduledAir,
   airstampOf,
   airdateOf,
 }: {
   item: TrackedItem
   pickNextEp: (id: string) => CachedEpisode | null
+  /** The show's completed-pass count when it's mid-rewatch; undefined otherwise. */
+  rewatchBaseline?: number
   scheduledAir: (i: TrackedItem) => string | undefined
   airstampOf: (itemId: string, season: number, episode: number) => string | undefined
   airdateOf: (itemId: string, season: number, episode: number) => string | undefined
@@ -1092,6 +1178,7 @@ function ItemStrip({
       <NextEpCard
         item={item}
         ep={next}
+        rewatchBaseline={rewatchBaseline}
         airstamp={airstampOf(item.id, next.season, next.episode)}
         airdate={airdateOf(item.id, next.season, next.episode)}
       />
@@ -1142,11 +1229,15 @@ function ItemStrip({
 function NextEpCard({
   item,
   ep,
+  rewatchBaseline,
   airstamp,
   airdate,
 }: {
   item: TrackedItem
   ep: CachedEpisode
+  /** Completed-pass count when the show is mid-rewatch; the ✓ then re-watches
+   *  (bumps to baseline + 1) instead of a plain mark. */
+  rewatchBaseline?: number
   airstamp?: string
   /** TVmaze release date (often an earlier streaming date than TMDB's). */
   airdate?: string
@@ -1170,9 +1261,13 @@ function NextEpCard({
       {aired ? (
         <button
           className="next-ep__check"
-          title="Mark watched"
-          aria-label={`Mark S${ep.season}E${ep.episode} watched`}
-          onClick={() => void markEpisode(item.id, ep.season, ep.episode, true)}
+          title={rewatchBaseline != null ? 'Mark rewatched' : 'Mark watched'}
+          aria-label={`Mark S${ep.season}E${ep.episode} ${rewatchBaseline != null ? 'rewatched' : 'watched'}`}
+          onClick={() =>
+            void (rewatchBaseline != null
+              ? setEpisodeWatchCount(item.id, ep.season, ep.episode, rewatchBaseline + 1)
+              : markEpisode(item.id, ep.season, ep.episode, true))
+          }
         >
           ✓
         </button>

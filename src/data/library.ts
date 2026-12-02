@@ -272,6 +272,25 @@ export async function setEpisodeWatchCount(
       const item = await db.trackedItems.get(itemId)
       const promote = count > 0 && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
       await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
+
+      // Rewatch bookkeeping: once a completed show's rewatch pass is finished —
+      // every watched episode back at one equal count — clear the cold-start flag
+      // so it drops out of "Watching" again. This runs here (not just in the Show
+      // page's effect) so a rewatch completed entirely from the Library ✓ settles.
+      if (item?.rewatching && item.status === 'completed') {
+        const all = await db.episodeStates.where('itemId').equals(itemId).toArray()
+        let min = Infinity
+        let max = 0
+        for (const s of all) {
+          if (!s.watched) continue
+          const c = s.watchCount ?? 1
+          if (c < min) min = c
+          if (c > max) max = c
+        }
+        if (min !== Infinity && min === max) {
+          await db.trackedItems.update(itemId, { rewatching: false, updatedAt: now })
+        }
+      }
     },
   )
   scheduleAutoSync()
@@ -484,6 +503,26 @@ export async function clearMovieWatched(itemId: string): Promise<void> {
 export async function setRewatching(itemId: string, on: boolean): Promise<void> {
   await db.trackedItems.update(itemId, { rewatching: on, updatedAt: Date.now() })
   scheduleAutoSync()
+}
+
+/**
+ * End an in-progress rewatch: drop every episode re-watched this pass back to the
+ * baseline (completed-pass) count — removing those rewatch events — and clear the
+ * cold-start flag, so the show returns to Completed. The earlier passes are kept,
+ * so the user can start a fresh rewatch later. Returns how many episodes reverted.
+ */
+export async function endRewatch(itemId: string, baseline: number): Promise<number> {
+  const states = await db.episodeStates.where('itemId').equals(itemId).toArray()
+  const ahead = states.filter((s) => (s.watchCount ?? (s.watched ? 1 : 0)) > baseline)
+  // Lower each episode seen this pass back to the baseline (setEpisodeWatchCount
+  // tombstones the newest events + auto-clears the flag once all are level again).
+  for (const s of ahead) {
+    await setEpisodeWatchCount(itemId, s.season, s.episode, baseline)
+  }
+  // Clear the cold-start flag too (covers a pass started but never marked).
+  await db.trackedItems.update(itemId, { rewatching: false, updatedAt: Date.now() })
+  scheduleAutoSync()
+  return ahead.length
 }
 
 /** Set (or clear, with '') a title's free-text note. */

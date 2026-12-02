@@ -29,6 +29,11 @@ export interface BadgeContext {
   moviesWatched: number
   /** A watched movie whose recorded watch date is before its release date. */
   watchedPreRelease: boolean
+  /** Any movie logged as a rewatch (a 2nd+ watch of the same film). */
+  movieRewatched: boolean
+  /** A show rewatch has been started — the cold-start flag, or any episode seen
+   *  more than once. */
+  showRewatchStarted: boolean
   gamesWatched: number
   episodesRated: number
   showsRated: number
@@ -105,6 +110,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'ep-10000', name: 'Screen Addict', description: 'Watch 10,000 episodes.', emoji: '🤯', group: 'TV Watch', earned: (c) => c.episodesWatched >= 10000 },
   { id: 'ep-20000', name: 'Telephile', description: 'Watch 20,000 episodes.', emoji: '👑', group: 'TV Watch', earned: (c) => c.episodesWatched >= 20000 },
   { id: 'ep-skipped', name: 'Discerning Taste', description: 'Skip an episode of a show.', emoji: '⏭️', group: 'TV Watch', earned: (c) => c.episodesSkipped >= 1 },
+  { id: 'show-rewatch', name: 'Round Two', description: 'Start a rewatch of a show.', emoji: '🔂', group: 'TV Watch', earned: (c) => c.showRewatchStarted },
 
   // --- Movie Watch -------------------------------------------------------
   { id: 'mv-1', name: 'First Feature', description: 'Watch your first movie.', emoji: '🎬', group: 'Movie Watch', earned: (c) => c.moviesWatched >= 1 },
@@ -113,6 +119,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'mv-500', name: 'Media Buff', description: 'Watch 500 movies.', emoji: '🎟️', group: 'Movie Watch', earned: (c) => c.moviesWatched >= 500 },
   { id: 'mv-1000', name: 'Cinephile', description: 'Watch 1,000 movies.', emoji: '🎖️', group: 'Movie Watch', earned: (c) => c.moviesWatched >= 1000 },
   { id: 'mv-premiere', name: 'Premiere', description: 'Watch a movie before its release date.', emoji: '🍾', group: 'Movie Watch', earned: (c) => c.watchedPreRelease },
+  { id: 'mv-rewatch', name: 'Encore', description: 'Rewatch a movie.', emoji: '🔁', group: 'Movie Watch', earned: (c) => c.movieRewatched },
 
   // --- Game Watch --------------------------------------------------------
   { id: 'game-1', name: 'Game On', description: 'Mark your first game watched.', emoji: '🏟️', group: 'Game Watch', earned: (c) => c.gamesWatched >= 1 },
@@ -208,6 +215,16 @@ export function buildBadgeContext(
     if (e.episodeId === null && byId.has(e.itemId)) movieItems.add(e.itemId)
   }
 
+  // "Encore": any movie watch logged as a rewatch (a 2nd+ viewing of the film).
+  const movieRewatched = events.some(
+    (e) => e.episodeId === null && e.isRewatch && byId.get(e.itemId)?.mediaType === 'movie',
+  )
+  // "Round Two": a show rewatch underway — either the cold-start flag is still set,
+  // or some episode has been seen more than once (the pass is in / past progress).
+  const showRewatchStarted =
+    items.some((i) => i.mediaType === 'show' && i.rewatching) ||
+    states.some((s) => (s.watchCount ?? 0) >= 2 && byId.get(s.itemId)?.mediaType === 'show')
+
   // "Premiere": a watched movie whose recorded watch date falls before its
   // release date (lastAirDate once out, nextAirDate while still upcoming).
   const watchedPreRelease = items.some((i) => {
@@ -258,6 +275,8 @@ export function buildBadgeContext(
     episodesSkipped,
     moviesWatched: movieItems.size,
     watchedPreRelease,
+    movieRewatched,
+    showRewatchStarted,
     gamesWatched,
     episodesRated,
     showsRated,

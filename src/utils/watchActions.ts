@@ -1,13 +1,71 @@
 import { hasAired } from '../api/tmdb'
 import { db } from '../data/db'
 import { getSeasonEpisodesCached, getTvDetailsCached } from '../data/episodeCache'
-import { markEpisode, setEpisodeSkipped, skipEpisodes } from '../data/library'
-import type { CachedEpisode } from '../data/types'
+import { markEpisode, setEpisodeSkipped, setEpisodeWatchCount, skipEpisodes } from '../data/library'
+import type { CachedEpisode, EpisodeState } from '../data/types'
 import { appConfirm } from './confirm'
 
 /** Parse the TMDB id out of an item id like "show:1396". */
 function tmdbIdOf(itemId: string): number {
   return Number(itemId.split(':')[1])
+}
+
+/**
+ * Walk a show's seasons 1..`season` and collect every *aired* episode strictly
+ * before (season, episode) that `needsCatchUp` flags. Best-effort: a details or
+ * episode-cache fetch failure throws, so callers treat that as "no catch-up".
+ * Shared by the watched and rewatch catch-up flows below.
+ */
+async function earlierAiredNeeding(
+  itemId: string,
+  season: number,
+  episode: number,
+  stateOf: (season: number, episode: number) => EpisodeState | undefined,
+  needsCatchUp: (s: EpisodeState | undefined) => boolean,
+): Promise<{ season: number; episode: number }[]> {
+  const tmdbId = tmdbIdOf(itemId)
+  if (!Number.isFinite(tmdbId)) return []
+
+  const previous: { season: number; episode: number }[] = []
+
+  // The authoritative season list + per-season episode counts (so we can tell
+  // when the local cache is missing episodes and needs a refetch).
+  const details = await getTvDetailsCached(itemId, tmdbId)
+  const cached = await db.episodeCache.where('itemId').equals(itemId).toArray()
+  const cachedBySeason = new Map<number, CachedEpisode[]>()
+  for (const e of cached) {
+    const arr = cachedBySeason.get(e.season) ?? []
+    arr.push(e)
+    cachedBySeason.set(e.season, arr)
+  }
+
+  const seasons = (details.seasons ?? [])
+    .filter((s) => s.season_number >= 1 && s.season_number <= season)
+    .sort((a, b) => a.season_number - b.season_number)
+
+  for (const s of seasons) {
+    let eps = (cachedBySeason.get(s.season_number) ?? []).map((e) => ({
+      season: e.season,
+      episode: e.episode,
+      airDate: e.airDate,
+    }))
+    // Refetch (and recache) a season whose local copy looks incomplete.
+    if (eps.length < s.episode_count) {
+      const fetched = await getSeasonEpisodesCached(itemId, tmdbId, s.season_number)
+      eps = fetched.map((e) => ({
+        season: e.season_number,
+        episode: e.episode_number,
+        airDate: e.air_date,
+      }))
+    }
+    for (const e of eps) {
+      const before = e.season < season || (e.season === season && e.episode < episode)
+      if (!before || !hasAired(e.airDate)) continue
+      if (!needsCatchUp(stateOf(e.season, e.episode))) continue
+      previous.push({ season: e.season, episode: e.episode })
+    }
+  }
+  return previous
 }
 
 /**
@@ -28,54 +86,18 @@ export async function markWatchedWithCatchUp(
   await markEpisode(itemId, season, episode, true)
   if (season < 1) return
 
-  const tmdbId = tmdbIdOf(itemId)
-  if (!Number.isFinite(tmdbId)) return
-
-  const previous: { season: number; episode: number }[] = []
+  let previous: { season: number; episode: number }[] = []
   try {
     const states = await db.episodeStates.where('itemId').equals(itemId).toArray()
-    // Watched or skipped episodes are both "handled" — neither needs catching up.
-    const handled = new Set(
-      states.filter((s) => s.watched || s.skipped).map((s) => `${s.season}:${s.episode}`),
+    const byKey = new Map(states.map((s) => [`${s.season}:${s.episode}`, s]))
+    previous = await earlierAiredNeeding(
+      itemId,
+      season,
+      episode,
+      (s, e) => byKey.get(`${s}:${e}`),
+      // Watched or skipped episodes are both "handled" — neither needs catching up.
+      (s) => !((s?.watchCount ?? (s?.watched ? 1 : 0)) > 0 || s?.skipped),
     )
-
-    // The authoritative season list + per-season episode counts (so we can tell
-    // when the local cache is missing episodes and needs a refetch).
-    const details = await getTvDetailsCached(itemId, tmdbId)
-    const cached = await db.episodeCache.where('itemId').equals(itemId).toArray()
-    const cachedBySeason = new Map<number, CachedEpisode[]>()
-    for (const e of cached) {
-      const arr = cachedBySeason.get(e.season) ?? []
-      arr.push(e)
-      cachedBySeason.set(e.season, arr)
-    }
-
-    const seasons = (details.seasons ?? [])
-      .filter((s) => s.season_number >= 1 && s.season_number <= season)
-      .sort((a, b) => a.season_number - b.season_number)
-
-    for (const s of seasons) {
-      let eps = (cachedBySeason.get(s.season_number) ?? []).map((e) => ({
-        season: e.season,
-        episode: e.episode,
-        airDate: e.airDate,
-      }))
-      // Refetch (and recache) a season whose local copy looks incomplete.
-      if (eps.length < s.episode_count) {
-        const fetched = await getSeasonEpisodesCached(itemId, tmdbId, s.season_number)
-        eps = fetched.map((e) => ({
-          season: e.season_number,
-          episode: e.episode_number,
-          airDate: e.air_date,
-        }))
-      }
-      for (const e of eps) {
-        const before = e.season < season || (e.season === season && e.episode < episode)
-        if (!before || !hasAired(e.airDate)) continue
-        if (handled.has(`${e.season}:${e.episode}`)) continue
-        previous.push({ season: e.season, episode: e.episode })
-      }
-    }
   } catch {
     return // best-effort; the single episode stays marked
   }
@@ -87,6 +109,50 @@ export async function markWatchedWithCatchUp(
   if (!ok) return
   for (const p of previous) {
     await markEpisode(itemId, p.season, p.episode, true)
+  }
+}
+
+/**
+ * Re-watch an episode into the current rewatch pass (bumping its watch count to
+ * `baseline + 1`), then — if earlier episodes aren't yet re-watched this pass —
+ * offer to bump all of them too. The rewatch analogue of
+ * {@link markWatchedWithCatchUp}: `baseline` is the show's completed-pass count,
+ * so "needs catch-up" means an aired, non-skipped episode still sitting at the
+ * baseline (not yet seen this pass). Best-effort season walk; a fetch failure
+ * leaves just the one episode bumped.
+ */
+export async function rewatchWithCatchUp(
+  itemId: string,
+  season: number,
+  episode: number,
+  baseline: number,
+): Promise<void> {
+  await setEpisodeWatchCount(itemId, season, episode, baseline + 1)
+  if (season < 1) return
+
+  let previous: { season: number; episode: number }[] = []
+  try {
+    const states = await db.episodeStates.where('itemId').equals(itemId).toArray()
+    const byKey = new Map(states.map((s) => [`${s.season}:${s.episode}`, s]))
+    previous = await earlierAiredNeeding(
+      itemId,
+      season,
+      episode,
+      (s, e) => byKey.get(`${s}:${e}`),
+      // Already re-watched this pass (count past the baseline) or skipped = handled.
+      (s) => !((s?.watchCount ?? (s?.watched ? 1 : 0)) > baseline || s?.skipped),
+    )
+  } catch {
+    return
+  }
+
+  if (previous.length === 0) return
+  const ok = await appConfirm(
+    `Mark ${previous.length} earlier ${previous.length === 1 ? 'episode' : 'episodes'} as rewatched too?`,
+  )
+  if (!ok) return
+  for (const p of previous) {
+    await setEpisodeWatchCount(itemId, p.season, p.episode, baseline + 1)
   }
 }
 
