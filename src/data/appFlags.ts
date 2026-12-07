@@ -14,6 +14,7 @@ export type AppFlag =
   | 'searched'
   | 'pickedRandom'
   | 'rewound'
+  | 'tradition'
 
 const PREFIX = 'tvtracker.flag.'
 

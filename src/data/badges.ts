@@ -6,7 +6,6 @@ import { isNotifyEnabled } from './notifications'
 import { DEFAULT_LEAGUE_KEYS, getEnabledLeagues } from './sportPrefs'
 import { getFlag } from './appFlags'
 import { getProfileData } from './profileImages'
-import { isHoliday } from '../utils/holidays'
 import type { EarnedBadge, EpisodeState, TrackedItem, WatchEvent } from './types'
 
 // ---------------------------------------------------------------------------
@@ -35,8 +34,9 @@ export interface BadgeContext {
   /** A show rewatch has been started — the cold-start flag, or any episode seen
    *  more than once. */
   showRewatchStarted: boolean
-  /** A movie was watched on a holiday (a day-precision watch date that lands on a
-   *  recognized US holiday). */
+  /** The user has marked (or dated) a movie watched on a holiday since this fix
+   *  shipped — a one-way flag latched at the moment of the action, not a scan of
+   *  past viewings (see noteTraditionWatch in library.ts). */
   watchedOnHoliday: boolean
   gamesWatched: number
   episodesRated: number
@@ -233,16 +233,6 @@ export function buildBadgeContext(
     items.some((i) => i.mediaType === 'show' && i.rewatching) ||
     states.some((s) => (s.watchCount ?? 0) >= 2 && byId.get(s.itemId)?.mediaType === 'show')
 
-  // "Tradition": a movie watched on a holiday. Only day-precision watch dates can
-  // pin a specific calendar day, so month/year-precision watches don't qualify.
-  const watchedOnHoliday = events.some(
-    (e) =>
-      e.episodeId === null &&
-      byId.get(e.itemId)?.mediaType === 'movie' &&
-      (e.precision ?? 'day') === 'day' &&
-      isHoliday(new Date(e.watchedAt)),
-  )
-
   // "Premiere": a watched movie whose recorded watch date falls before its
   // release date (lastAirDate once out, nextAirDate while still upcoming).
   const watchedPreRelease = items.some((i) => {
@@ -295,7 +285,7 @@ export function buildBadgeContext(
     watchedPreRelease,
     movieRewatched,
     showRewatchStarted,
-    watchedOnHoliday,
+    watchedOnHoliday: getFlag('tradition'),
     gamesWatched,
     episodesRated,
     showsRated,

@@ -2,8 +2,22 @@ import { db, episodeKey, itemKey } from './db'
 import { scheduleAutoSync } from './autoSync'
 import { hasAired } from '../api/tmdb'
 import { watchUid } from './watchEventId'
+import { markFlag } from './appFlags'
+import { isHoliday } from '../utils/holidays'
 import type { MediaType, TrackedItem, WatchEvent, WatchStatus } from './types'
 import type { DatePrecision } from '../utils/watchedDate'
+
+/**
+ * Latch the "Tradition" badge when the user marks (or dates) a movie watched on a
+ * holiday. Fired from the interactive movie-watch mutators at the moment of the
+ * action — deliberately NOT a retroactive scan of the watch log, so importing or
+ * signing in with past holiday viewings doesn't award it. Only a day-precision date
+ * pins a specific calendar day, so month/year-precision watches never qualify.
+ */
+function noteTraditionWatch(watchedAt: number, precision: DatePrecision): void {
+  if (precision !== 'day') return
+  if (isHoliday(new Date(watchedAt))) markFlag('tradition')
+}
 
 /** Build a new watch-event row with a stable synced id + edit metadata. */
 function newWatchEvent(
@@ -464,6 +478,7 @@ export async function markMovieWatched(itemId: string, isRewatch = false): Promi
       movieWatchedPrecision: 'day',
     })
   })
+  noteTraditionWatch(now, 'day')
   scheduleAutoSync()
 }
 
@@ -620,6 +635,7 @@ export async function setMovieWatchedDate(
     movieWatchedPrecision: precision,
     updatedAt: Date.now(),
   })
+  noteTraditionWatch(watchedAt, precision)
 }
 
 /** The movie's watch events (one row per watch/rewatch), oldest → newest. */
@@ -669,8 +685,10 @@ export async function setWatchDate(
     const ev = await db.watchEvents.where('uid').equals(uid).first()
     if (!ev?.id) return
     await db.watchEvents.update(ev.id, { watchedAt, precision, memo: memo || undefined, updatedAt: now })
-    if (ev.episodeId === null) await resyncMovieHeadline(ev.itemId, now)
-    else await resyncEpisodeHeadline(ev.itemId, ev.episodeId, now)
+    if (ev.episodeId === null) {
+      await resyncMovieHeadline(ev.itemId, now)
+      noteTraditionWatch(watchedAt, precision)
+    } else await resyncEpisodeHeadline(ev.itemId, ev.episodeId, now)
   })
   scheduleAutoSync()
 }
