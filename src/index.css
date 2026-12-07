@@ -4177,6 +4177,23 @@ input[type='file'] {
   margin-top: 4px;
 }
 
+/* Notice variant: a one-time "heads up" message with a dismiss button below. */
+.notice-toast {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  width: min(420px, calc(100% - 32px));
+  font-size: 0.95rem;
+}
+.notice-toast__msg {
+  flex: 1 1 100%;
+  line-height: 1.4;
+}
+.notice-toast__msg a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* Confirm variant: message on its own line, actions right-aligned below. */
 .confirm-toast {
   flex-wrap: wrap;

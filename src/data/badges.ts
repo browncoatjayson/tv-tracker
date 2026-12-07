@@ -65,6 +65,8 @@ export interface BadgeContext {
   openedTimeline: boolean
   /** Opened the year-in-review Rewind at least once. */
   rewound: boolean
+  /** Saw an anniversary notice (latched when the notice is shown). */
+  sawAnniversary: boolean
   searched: boolean
   /** Set a custom Stats avatar or backdrop. */
   customizedStats: boolean
@@ -101,6 +103,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'stats-open', name: "It's Full of Stars", description: 'Open your Stats page.', emoji: '✨', group: 'App', earned: (c) => c.openedStats },
   { id: 'timeline-open', name: 'Dear Diary…', description: 'Open your Timeline.', emoji: '📔', group: 'App', earned: (c) => c.openedTimeline },
   { id: 'rewind', name: 'Year Rewound', description: 'Look back at your year with Rewind (opens each December).', emoji: '📼', group: 'App', earned: (c) => c.rewound },
+  { id: 'anniversary', name: 'Happy Anniversary', description: 'See a TV Tracker anniversary notice.', emoji: '🎉', group: 'App', earned: (c) => c.sawAnniversary },
   { id: 'searched', name: "They're All Here", description: 'Run your first search.', emoji: '🔍', group: 'App', earned: (c) => c.searched },
   { id: 'fav-service-1', name: 'Your Choice', description: 'Pick at least one favorite service.', emoji: '📡', group: 'App', earned: (c) => c.favoriteServices >= 1 },
   { id: 'league-1', name: 'Sportsball', description: 'Enable a sports league beyond the defaults.', emoji: '🏈', group: 'App', earned: (c) => c.extraLeagues >= 1 },
@@ -304,6 +307,7 @@ export function buildBadgeContext(
     openedStats: getFlag('openedStats'),
     openedTimeline: getFlag('openedTimeline'),
     rewound: getFlag('rewound'),
+    sawAnniversary: getFlag('anniversary'),
     searched: getFlag('searched'),
     customizedStats,
     pickedRandom: getFlag('pickedRandom'),

@@ -11,6 +11,7 @@ import {
   wasConnected,
 } from '../data/driveSync'
 import UpdatePrompt from './UpdatePrompt'
+import NoticeHost from './NoticeHost'
 import DriveReauthPrompt from './DriveReauthPrompt'
 import ConfirmHost from './ConfirmHost'
 import BadgeToastHost from './BadgeToastHost'
@@ -110,6 +111,7 @@ export default function Layout() {
 
       {needsReauth && <DriveReauthPrompt onDone={() => setNeedsReauth(false)} />}
       <UpdatePrompt />
+      <NoticeHost />
       <ConfirmHost />
       <BadgeToastHost />
       <NotificationScheduler />
