@@ -21,6 +21,8 @@ import {
 } from '../data/profileImages'
 import { LIST_BANNER_MAX, PROFILE_AVATAR_MAX, resizeImageToDataUrl } from '../utils/image'
 import { markFlag } from '../data/appFlags'
+import RewindModal from '../components/RewindModal'
+import { computeRewind, currentRewind } from '../data/rewind'
 import { LAST_EXPORT_KEY } from '../data/exportImport'
 import { itemNeedsIndex, startIndexing, useIndexProgress } from '../data/episodeIndex'
 import { getTraktLastSync, getTraktStats } from '../api/trakt'
@@ -119,6 +121,7 @@ export default function Stats() {
 
   const index = useIndexProgress()
   const [indexDismissed, setIndexDismissed] = useState(false)
+  const [rewindOpen, setRewindOpen] = useState(false)
 
   const trakt = useTraktAuth()
   const traktStatsQuery = useQuery({
@@ -150,6 +153,9 @@ export default function Stats() {
   }
 
   const itemsById = new Map(items.map((i) => [i.id, i]))
+  // Year Rewind is reachable Dec 15 → Jan 15; the recap covers that year.
+  const rewind = currentRewind()
+  const rewindStats = rewind ? computeRewind(rewind, items, watchEvents) : null
   const shows = items.filter((i) => i.mediaType === 'show')
   const movies = items.filter((i) => i.mediaType === 'movie')
   const sportTeams = items.filter((i) => i.mediaType === 'sport')
@@ -307,6 +313,10 @@ export default function Stats() {
         </p>
       )}
 
+      {rewind && rewindStats && rewindOpen && (
+        <RewindModal win={rewind} stats={rewindStats} onClose={() => setRewindOpen(false)} />
+      )}
+
       <div
         className={`stats__head${headEditing ? ' stats__head--edit' : ''}`}
         onDragOver={headEditing ? (e) => e.preventDefault() : undefined}
@@ -442,6 +452,17 @@ export default function Stats() {
 
       {/* Hero: total watch time */}
       <section className="stat-hero">
+        {rewind && (
+          <button
+            type="button"
+            className="rewind-entry"
+            title={`Your ${rewind.year} Rewind`}
+            aria-label={`Open your ${rewind.year} Rewind`}
+            onClick={() => setRewindOpen(true)}
+          >
+            📼
+          </button>
+        )}
         <span className="stat-hero__label">Total time watched</span>
         <span className="stat-hero__value">{formatDuration(totalMinutes)}</span>
         <div className="stat-hero__split">

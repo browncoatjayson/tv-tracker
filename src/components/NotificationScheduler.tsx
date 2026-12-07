@@ -3,6 +3,7 @@ import { useQueries } from '@tanstack/react-query'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { getTvmazeEpisodesByImdb } from '../api/tvmaze'
+import { imageUrl } from '../api/tmdb'
 import { getEspnRaceSchedule, getEspnTeamSchedule, leagueByKey } from '../api/espn'
 import {
   buildNotifyGroups,
@@ -12,7 +13,7 @@ import {
   type AiringEntry,
 } from '../data/notifications'
 import { pushConfigured, registerPush } from '../data/push'
-import { useCachedAirstamps } from '../hooks/useShowAirstamps'
+import { useCachedAirInfo } from '../hooks/useShowAirstamps'
 import type { EpisodeState } from '../data/types'
 
 const DAY = 1000 * 60 * 60 * 24
@@ -78,7 +79,9 @@ export default function NotificationScheduler() {
 
   // Prefer precise Trakt times (cached on the episode rows) over TVmaze — TVmaze
   // fills a noon-UTC placeholder for streaming shows, which would fire ~hours early.
-  const cachedStamp = useCachedAirstamps(shows.map((s) => s.id))
+  // Also carries TMDB's plain air date so scheduling can pick the EARLIEST release
+  // across sources (matching Library/Recent/Upcoming), not just the TVmaze/Trakt time.
+  const cachedInfo = useCachedAirInfo(shows.map((s) => s.id))
 
   const seen = new Set(
     (states ?? [])
@@ -89,15 +92,27 @@ export default function NotificationScheduler() {
   shows.forEach((s, i) => {
     for (const e of tvmaze[i]?.data ?? []) {
       if (e.season === 0) continue
-      const airstamp = cachedStamp(s.id, e.season, e.number) ?? e.airstamp
-      if (!airstamp) continue
+      const info = cachedInfo(s.id, e.season, e.number)
+      // Precise time: Trakt (cached) preferred, else TVmaze.
+      const airstamp = info.airstamp ?? e.airstamp
+      // Plain-date candidates for the "earliest release" comparison: TMDB (cached)
+      // and TVmaze. Needed so an episode whose earlier date already passed isn't
+      // notified late (the Yellowjackets case).
+      const airDate = info.airDate
+      const altDate = e.airdate
+      if (!airstamp && !airDate && !altDate) continue
       if (seen.has(`${s.id}:${e.season}:${e.number}`)) continue
       entries.push({
+        itemId: s.id,
         showTitle: s.title,
         season: e.season,
         episode: e.number,
         epName: e.name,
         airstamp,
+        airDate,
+        altDate,
+        genres: s.genres,
+        poster: imageUrl(s.posterPath, 'w185'),
       })
     }
   })
@@ -112,12 +127,15 @@ export default function NotificationScheduler() {
       const epNo = gi + 1
       if (seen.has(`${s.id}:${sportSeason}:${epNo}`)) return
       entries.push({
+        itemId: s.id,
         showTitle: s.title,
         season: sportSeason,
         episode: epNo,
         epName: g.name,
         airstamp: g.date,
         kind: 'game',
+        league: s.sport?.league,
+        poster: s.sport?.logo,
       })
     })
   })
@@ -130,7 +148,7 @@ export default function NotificationScheduler() {
     !sportSchedules.some((q) => q.isLoading)
   // Signature so the effect only re-syncs when the upcoming set actually changes.
   const sig = entries
-    .map((e) => `${e.showTitle}:${e.season}:${e.episode}:${e.airstamp}`)
+    .map((e) => `${e.showTitle}:${e.season}:${e.episode}:${e.airstamp ?? ''}:${e.airDate ?? ''}:${e.altDate ?? ''}`)
     .sort()
     .join('|')
 

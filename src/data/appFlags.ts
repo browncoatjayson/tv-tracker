@@ -13,6 +13,7 @@ export type AppFlag =
   | 'openedTimeline'
   | 'searched'
   | 'pickedRandom'
+  | 'rewound'
 
 const PREFIX = 'tvtracker.flag.'
 

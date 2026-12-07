@@ -6,6 +6,7 @@ import { isNotifyEnabled } from './notifications'
 import { DEFAULT_LEAGUE_KEYS, getEnabledLeagues } from './sportPrefs'
 import { getFlag } from './appFlags'
 import { getProfileData } from './profileImages'
+import { isHoliday } from '../utils/holidays'
 import type { EarnedBadge, EpisodeState, TrackedItem, WatchEvent } from './types'
 
 // ---------------------------------------------------------------------------
@@ -34,6 +35,9 @@ export interface BadgeContext {
   /** A show rewatch has been started — the cold-start flag, or any episode seen
    *  more than once. */
   showRewatchStarted: boolean
+  /** A movie was watched on a holiday (a day-precision watch date that lands on a
+   *  recognized US holiday). */
+  watchedOnHoliday: boolean
   gamesWatched: number
   episodesRated: number
   showsRated: number
@@ -59,6 +63,8 @@ export interface BadgeContext {
   welcomed: boolean
   openedStats: boolean
   openedTimeline: boolean
+  /** Opened the year-in-review Rewind at least once. */
+  rewound: boolean
   searched: boolean
   /** Set a custom Stats avatar or backdrop. */
   customizedStats: boolean
@@ -94,6 +100,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'notify-on', name: 'In The Know', description: 'Turn on airing-soon notifications.', emoji: '🔔', group: 'App', earned: (c) => c.notificationsEnabled },
   { id: 'stats-open', name: "It's Full of Stars", description: 'Open your Stats page.', emoji: '✨', group: 'App', earned: (c) => c.openedStats },
   { id: 'timeline-open', name: 'Dear Diary…', description: 'Open your Timeline.', emoji: '📔', group: 'App', earned: (c) => c.openedTimeline },
+  { id: 'rewind', name: 'Year Rewound', description: 'Look back at your year with Rewind (opens each December).', emoji: '📼', group: 'App', earned: (c) => c.rewound },
   { id: 'searched', name: "They're All Here", description: 'Run your first search.', emoji: '🔍', group: 'App', earned: (c) => c.searched },
   { id: 'fav-service-1', name: 'Your Choice', description: 'Pick at least one favorite service.', emoji: '📡', group: 'App', earned: (c) => c.favoriteServices >= 1 },
   { id: 'league-1', name: 'Sportsball', description: 'Enable a sports league beyond the defaults.', emoji: '🏈', group: 'App', earned: (c) => c.extraLeagues >= 1 },
@@ -120,6 +127,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'mv-1000', name: 'Cinephile', description: 'Watch 1,000 movies.', emoji: '🎖️', group: 'Movie Watch', earned: (c) => c.moviesWatched >= 1000 },
   { id: 'mv-premiere', name: 'Premiere', description: 'Watch a movie before its release date.', emoji: '🍾', group: 'Movie Watch', earned: (c) => c.watchedPreRelease },
   { id: 'mv-rewatch', name: 'Encore', description: 'Rewatch a movie.', emoji: '🔁', group: 'Movie Watch', earned: (c) => c.movieRewatched },
+  { id: 'tradition', name: 'Tradition', description: 'Watch a movie on a holiday.', emoji: '🎄', group: 'Movie Watch', earned: (c) => c.watchedOnHoliday },
 
   // --- Game Watch --------------------------------------------------------
   { id: 'game-1', name: 'Game On', description: 'Mark your first game watched.', emoji: '🏟️', group: 'Game Watch', earned: (c) => c.gamesWatched >= 1 },
@@ -225,6 +233,16 @@ export function buildBadgeContext(
     items.some((i) => i.mediaType === 'show' && i.rewatching) ||
     states.some((s) => (s.watchCount ?? 0) >= 2 && byId.get(s.itemId)?.mediaType === 'show')
 
+  // "Tradition": a movie watched on a holiday. Only day-precision watch dates can
+  // pin a specific calendar day, so month/year-precision watches don't qualify.
+  const watchedOnHoliday = events.some(
+    (e) =>
+      e.episodeId === null &&
+      byId.get(e.itemId)?.mediaType === 'movie' &&
+      (e.precision ?? 'day') === 'day' &&
+      isHoliday(new Date(e.watchedAt)),
+  )
+
   // "Premiere": a watched movie whose recorded watch date falls before its
   // release date (lastAirDate once out, nextAirDate while still upcoming).
   const watchedPreRelease = items.some((i) => {
@@ -277,6 +295,7 @@ export function buildBadgeContext(
     watchedPreRelease,
     movieRewatched,
     showRewatchStarted,
+    watchedOnHoliday,
     gamesWatched,
     episodesRated,
     showsRated,
@@ -294,6 +313,7 @@ export function buildBadgeContext(
     welcomed: getFlag('welcomed'),
     openedStats: getFlag('openedStats'),
     openedTimeline: getFlag('openedTimeline'),
+    rewound: getFlag('rewound'),
     searched: getFlag('searched'),
     customizedStats,
     pickedRandom: getFlag('pickedRandom'),

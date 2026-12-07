@@ -273,11 +273,13 @@ export async function setEpisodeWatchCount(
       const promote = count > 0 && item?.status === 'watchlist' ? { status: 'watching' as const } : {}
       await db.trackedItems.update(itemId, { updatedAt: now, ...promote })
 
-      // Rewatch bookkeeping: once a completed show's rewatch pass is finished —
-      // every watched episode back at one equal count — clear the cold-start flag
-      // so it drops out of "Watching" again. This runs here (not just in the Show
-      // page's effect) so a rewatch completed entirely from the Library ✓ settles.
-      if (item?.rewatching && item.status === 'completed') {
+      // Rewatch bookkeeping: keep the `rewatching` flag authoritative for completed
+      // shows — set it while any episode is ahead of the baseline (a pass is under
+      // way), clear it once every watched episode is level again (the pass finished,
+      // or was never really started). Because the flag then tells the whole story,
+      // the Library can detect a rewatch from the item alone and never has to scan
+      // every completed show's episodes. One cheap per-show read per mark.
+      if (item?.status === 'completed') {
         const all = await db.episodeStates.where('itemId').equals(itemId).toArray()
         let min = Infinity
         let max = 0
@@ -287,8 +289,13 @@ export async function setEpisodeWatchCount(
           if (c < min) min = c
           if (c > max) max = c
         }
-        if (min !== Infinity && min === max) {
-          await db.trackedItems.update(itemId, { rewatching: false, updatedAt: now })
+        if (min !== Infinity) {
+          const inPass = max > min
+          if (inPass && !item.rewatching) {
+            await db.trackedItems.update(itemId, { rewatching: true, updatedAt: now })
+          } else if (!inPass && item.rewatching) {
+            await db.trackedItems.update(itemId, { rewatching: false, updatedAt: now })
+          }
         }
       }
     },
@@ -503,6 +510,55 @@ export async function clearMovieWatched(itemId: string): Promise<void> {
 export async function setRewatching(itemId: string, on: boolean): Promise<void> {
   await db.trackedItems.update(itemId, { rewatching: on, updatedAt: Date.now() })
   scheduleAutoSync()
+}
+
+const REWATCH_BACKFILL_KEY = 'tvtracker.rewatchFlags.v1'
+
+/**
+ * One-time reconcile of the `rewatching` flag with episode counts for every
+ * completed show. The flag is now authoritative (so the Library can detect a
+ * rewatch without scanning episodes), but data from before that — and any show
+ * whose in-progress pass had its flag cleared by the old logic — needs the flag
+ * set once. Runs at most once per device (localStorage guard); from then on the
+ * data layer keeps the flag in step on each mark. Best-effort and deferred, so it
+ * never competes with first paint.
+ */
+export async function backfillRewatchFlags(): Promise<void> {
+  try {
+    if (localStorage.getItem(REWATCH_BACKFILL_KEY) === '1') return
+  } catch {
+    return // no storage → can't track "done once"; skip rather than redo each launch
+  }
+  try {
+    const shows = await db.trackedItems.where('status').equals('completed').toArray()
+    const now = Date.now()
+    let changed = 0
+    for (const item of shows) {
+      if (item.mediaType !== 'show') continue
+      const states = await db.episodeStates.where('itemId').equals(item.id).toArray()
+      let min = Infinity
+      let max = 0
+      for (const s of states) {
+        if (!s.watched) continue
+        const c = s.watchCount ?? 1
+        if (c < min) min = c
+        if (c > max) max = c
+      }
+      if (min === Infinity) continue
+      const inPass = max > min
+      if (inPass && !item.rewatching) {
+        await db.trackedItems.update(item.id, { rewatching: true, updatedAt: now })
+        changed++
+      } else if (!inPass && item.rewatching) {
+        await db.trackedItems.update(item.id, { rewatching: false, updatedAt: now })
+        changed++
+      }
+    }
+    localStorage.setItem(REWATCH_BACKFILL_KEY, '1')
+    if (changed) scheduleAutoSync()
+  } catch {
+    // best-effort; retried next launch (the guard is only set on success)
+  }
 }
 
 /**

@@ -218,15 +218,17 @@ export default function ShowDetail({ itemId, tmdbId }: { itemId: string; tmdbId:
   const fullyWatched = totalEpisodes > 0 && watchedCount >= totalEpisodes
   const completedPasses = fullyWatched && minWatchCount !== Infinity ? minWatchCount : 0
   // A new pass is "in progress" once some episodes are at a higher count than the
-  // baseline — that's derived from the data, so it persists across navigation. The
-  // stored `rewatching` flag only covers the cold start (pass begun, nothing marked
-  // yet); once an episode is re-marked, `passInProgress` takes over and the flag is
-  // cleared, so the rewatch UI survives leaving and returning to the show.
+  // baseline — derived from the data, so it persists across navigation. The stored
+  // `rewatching` flag is kept authoritative by the data layer (set on the first
+  // re-mark, cleared when the pass finishes), so the Library can read it without
+  // scanning episodes; here we fall back to the derived value too.
   const passInProgress = fullyWatched && maxWatchCount > completedPasses
   const rewatching = (item?.rewatching ?? false) || passInProgress
   useEffect(() => {
-    if (item?.rewatching && (passInProgress || !fullyWatched)) void setRewatching(itemId, false)
-  }, [item?.rewatching, passInProgress, fullyWatched, itemId])
+    // Only correct the flag when the show is no longer fully watched (a rewatch no
+    // longer applies) — the data layer handles set/clear while it's complete.
+    if (item?.rewatching && !fullyWatched) void setRewatching(itemId, false)
+  }, [item?.rewatching, fullyWatched, itemId])
 
   const traktRef = useQuery({
     queryKey: ['trakt-ref', 'show', tmdbId],

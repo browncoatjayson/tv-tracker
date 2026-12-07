@@ -15,6 +15,7 @@ import DriveReauthPrompt from './DriveReauthPrompt'
 import ConfirmHost from './ConfirmHost'
 import BadgeToastHost from './BadgeToastHost'
 import NotificationScheduler from './NotificationScheduler'
+import { drainPendingActions } from '../data/pendingActions'
 import { useBadgeWatcher } from '../hooks/useBadgeWatcher'
 import { useIconSet } from '../data/prefs'
 import NavTabIcon, { type NavIconName } from './NavTabIcon'
@@ -71,6 +72,19 @@ export default function Layout() {
       // (The one-time "Welcome Back!" badge persists — it's no longer re-awarded.)
       if (n > 0) setNeedsReauth(true)
     })
+  }, [])
+
+  // Apply any "Mark watched" actions tapped from a notification — on launch, and
+  // live when the service worker pokes us (so it updates while the app is open).
+  useEffect(() => {
+    void drainPendingActions()
+    const sw = navigator.serviceWorker
+    if (!sw) return
+    const onMsg = (e: MessageEvent) => {
+      if (e.data?.type === 'drain-actions') void drainPendingActions()
+    }
+    sw.addEventListener('message', onMsg)
+    return () => sw.removeEventListener('message', onMsg)
   }, [])
 
   // Award gamification badges as milestones are hit (confetti toast on earn).

@@ -8,6 +8,7 @@ import App from './App.tsx'
 import { completeSignInFromRedirect } from './api/trakt'
 import { queryClient } from './data/queryClient'
 import { applyAppearance } from './data/prefs'
+import { backfillRewatchFlags } from './data/library'
 import './index.css'
 
 // Mirror the saved theme/font onto <html> (the inline script in index.html does
@@ -55,3 +56,8 @@ if (new URLSearchParams(window.location.search).has('code')) {
 } else {
   render()
 }
+
+// One-time: reconcile rewatch flags with episode counts for pre-existing data.
+// Deferred a few seconds so it never competes with first paint (guarded to run
+// once per device; the data layer keeps the flag current from then on).
+setTimeout(() => void backfillRewatchFlags(), 4000)

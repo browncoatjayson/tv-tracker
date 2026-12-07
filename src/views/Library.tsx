@@ -314,46 +314,39 @@ export default function Library() {
     (items ?? []).filter((i) => i.mediaType === 'sport').map((i) => i.id),
   )
 
-  // A completed show can be mid-rewatch: it keeps status 'completed', but we want
-  // it back in "Watching" with its next un-rewatched episode. Detect that from the
-  // episode counts of every completed show (cheap — the app already loads the full
-  // states table for badges). A pass is on when either the cold-start flag is set,
-  // or some episode has been seen more times than the baseline (min) count.
-  const completedShowIds = (items ?? [])
-    .filter((i) => i.status === 'completed' && i.mediaType === 'show')
-    .map((i) => i.id)
-  const completedKey = completedShowIds.join('|')
-  const completedStates = useLiveQuery<EpisodeState[]>(
-    () =>
-      completedShowIds.length
-        ? db.episodeStates.where('itemId').anyOf(completedShowIds).toArray()
-        : Promise.resolve([] as EpisodeState[]),
-    [completedKey],
+  // A completed show mid-rewatch keeps status 'completed' but carries the
+  // authoritative `rewatching` flag (set/cleared in the data layer as its episode
+  // counts change). So we spot them straight from the already-loaded items — no
+  // scan of every completed show's episodes, which made the page stall and re-run
+  // on every mark.
+  const rewatchingIds = new Set(
+    (items ?? [])
+      .filter((i) => i.status === 'completed' && i.mediaType === 'show' && i.rewatching)
+      .map((i) => i.id),
   )
-  // itemId → baseline (completed-pass count) for shows with an active rewatch.
+  const rewatchIdList = [...rewatchingIds]
+  // Episode states for just those few shows, to find each one's baseline (min
+  // watch count) and next un-rewatched episode. Scoped, so a mark elsewhere only
+  // re-runs this tiny query.
+  const rewatchStates = useLiveQuery<EpisodeState[]>(
+    () =>
+      rewatchIdList.length
+        ? db.episodeStates.where('itemId').anyOf(rewatchIdList).toArray()
+        : Promise.resolve([] as EpisodeState[]),
+    [rewatchIdList.join('|')],
+  )
+  // itemId → baseline (completed-pass count) for each rewatching show.
   const rewatchBaseline = new Map<string, number>()
   {
-    const flagById = new Map((items ?? []).map((i) => [i.id, i.rewatching]))
-    const byItem = new Map<string, EpisodeState[]>()
-    for (const s of completedStates ?? []) {
+    const minByItem = new Map<string, number>()
+    for (const s of rewatchStates ?? []) {
       if (!s.watched) continue
-      const arr = byItem.get(s.itemId) ?? []
-      arr.push(s)
-      byItem.set(s.itemId, arr)
+      const c = s.watchCount ?? 1
+      const prev = minByItem.get(s.itemId)
+      if (prev === undefined || c < prev) minByItem.set(s.itemId, c)
     }
-    for (const [id, arr] of byItem) {
-      let min = Infinity
-      let max = 0
-      for (const s of arr) {
-        const c = s.watchCount ?? 1
-        if (c < min) min = c
-        if (c > max) max = c
-      }
-      const baseline = min === Infinity ? 0 : min
-      if (max > baseline || flagById.get(id)) rewatchBaseline.set(id, baseline)
-    }
+    for (const id of rewatchingIds) rewatchBaseline.set(id, minByItem.get(id) ?? 0)
   }
-  const rewatchingIds = new Set(rewatchBaseline.keys())
 
   // Episode cards (next-episode strip) cover both the watching shows and any
   // completed show mid-rewatch.
@@ -415,8 +408,8 @@ export default function Library() {
   // Per-episode state for rewatching shows, so the next-episode strip can tell a
   // not-yet-rewatched episode (count at the baseline) from one already seen again.
   const rewatchStateByKey = new Map<string, EpisodeState>()
-  for (const s of completedStates ?? []) {
-    if (rewatchingIds.has(s.itemId)) rewatchStateByKey.set(`${s.itemId}:${s.season}:${s.episode}`, s)
+  for (const s of rewatchStates ?? []) {
+    rewatchStateByKey.set(`${s.itemId}:${s.season}:${s.episode}`, s)
   }
   const epByItem = new Map<string, CachedEpisode[]>()
   for (const e of watchingEpisodes ?? []) {

@@ -74,15 +74,24 @@ export function useShowAirdates(
   return (season, episode) => map.get(`${season}:${episode}`)
 }
 
+/** The cached release signals for one episode: the precise airstamp (Trakt, else
+ *  TVmaze) and TMDB's plain air date. Either may be absent. */
+export interface CachedAirInfo {
+  airstamp?: string
+  /** TMDB's plain "YYYY-MM-DD" (or null). Often the *later* linear-network date,
+   *  but sometimes earlier — the earliest across sources is what counts. */
+  airDate?: string | null
+}
+
 /**
- * Cached Trakt airstamps for many shows at once (Upcoming, notifications), keyed
+ * Cached release signals for many shows at once (Upcoming, notifications), keyed
  * by item. Reads only the episode cache — no network — so it just augments the
  * TVmaze times those views already fetch. Returns `(itemId, season, episode) =>
- * airstamp | undefined`.
+ * { airstamp, airDate }`.
  */
-export function useCachedAirstamps(
+export function useCachedAirInfo(
   itemIds: string[],
-): (itemId: string, season: number, episode: number) => string | undefined {
+): (itemId: string, season: number, episode: number) => CachedAirInfo {
   const key = itemIds.join(',')
   const rows = useLiveQuery<CachedEpisode[]>(
     () =>
@@ -93,9 +102,21 @@ export function useCachedAirstamps(
     [key],
   )
   const map = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const e of rows ?? []) if (e.airstamp) m.set(`${e.itemId}:${e.season}:${e.episode}`, e.airstamp)
+    const m = new Map<string, CachedAirInfo>()
+    for (const e of rows ?? [])
+      m.set(`${e.itemId}:${e.season}:${e.episode}`, { airstamp: e.airstamp, airDate: e.airDate })
     return m
   }, [rows])
-  return (itemId, season, episode) => map.get(`${itemId}:${season}:${episode}`)
+  return (itemId, season, episode) => map.get(`${itemId}:${season}:${episode}`) ?? {}
+}
+
+/**
+ * Cached Trakt airstamps for many shows at once, keyed by item. Thin wrapper over
+ * {@link useCachedAirInfo}. Returns `(itemId, season, episode) => airstamp | undefined`.
+ */
+export function useCachedAirstamps(
+  itemIds: string[],
+): (itemId: string, season: number, episode: number) => string | undefined {
+  const info = useCachedAirInfo(itemIds)
+  return (itemId, season, episode) => info(itemId, season, episode).airstamp
 }

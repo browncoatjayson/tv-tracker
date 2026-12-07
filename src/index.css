@@ -3640,6 +3640,7 @@ input[type='file'] {
 }
 
 .stat-hero {
+  position: relative;
   background: linear-gradient(135deg, var(--surface-2), var(--surface));
   border: 1px solid var(--surface-2);
   border-radius: var(--radius);
@@ -3647,6 +3648,55 @@ input[type='file'] {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* Seasonal VCR entry point into the Year Rewind (Dec 15 – Jan 15). The festive
+   blue→pink gradient (echoing the Rewind poster) makes this limited-time control
+   stand out against the hero card. */
+.rewind-entry {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  line-height: 1;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #38bdf8 0%, #7c3aed 52%, #b4247a 100%);
+  box-shadow: 0 2px 12px rgba(180, 36, 122, 0.4);
+  cursor: pointer;
+  animation: rewind-pulse 2.4s ease-in-out infinite;
+}
+.rewind-entry:hover {
+  filter: brightness(1.1);
+  transform: scale(1.06);
+}
+.rewind-entry:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@keyframes rewind-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 2px 12px rgba(180, 36, 122, 0.4),
+      0 0 0 0 rgba(180, 36, 122, 0.5);
+  }
+  50% {
+    box-shadow:
+      0 2px 12px rgba(180, 36, 122, 0.4),
+      0 0 0 7px rgba(180, 36, 122, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rewind-entry {
+    animation: none;
+  }
 }
 .stat-hero__label {
   font-size: 0.78rem;
@@ -4657,4 +4707,119 @@ input[type='file'] {
   height: 100%;
   pointer-events: none;
   z-index: 0;
+}
+
+/* ---- Year Rewind poster -------------------------------------------------- */
+.rewind {
+  position: relative;
+  width: min(420px, 92vw);
+  padding: 26px 24px 20px;
+  border-radius: 18px;
+  text-align: center;
+  color: #f8fafc;
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(255, 255, 255, 0.14), transparent 60%),
+    linear-gradient(160deg, #3b1d6e 0%, #6d28d9 45%, #b4247a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 24px 60px rgba(2, 6, 23, 0.6),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  animation: rewind-pop 0.22s ease;
+}
+@keyframes rewind-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+.rewind__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.rewind__vcr {
+  font-size: 1.7rem;
+  line-height: 1;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+.rewind__share {
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #4c1d95;
+  border: none;
+  font-weight: 700;
+}
+.rewind__share:hover {
+  background: #ffffff;
+}
+.rewind__title {
+  margin: 6px 0 14px;
+  font-size: 2.1rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.05;
+  background: linear-gradient(180deg, #fff 0%, #ffe8a3 55%, #ffd45e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+.rewind__counts {
+  margin: 0 0 16px;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #f1e9ff;
+}
+.rewind__split {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 22px;
+  margin: 0 0 16px;
+  font-size: 0.92rem;
+  color: rgba(248, 250, 252, 0.82);
+}
+.rewind__split strong {
+  color: #fff;
+  font-weight: 700;
+}
+.rewind__total {
+  margin: 0 0 20px;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #ffd45e;
+  text-shadow: 0 2px 14px rgba(255, 196, 0, 0.35);
+}
+.rewind__close {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+.rewind__close:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+/* Self-dismissing "copied" confirmation, pinned to the poster's foot. */
+.rewind__toast {
+  position: absolute;
+  left: 50%;
+  bottom: -14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.55);
+  animation: rewind-toast-in 0.18s ease;
+}
+@keyframes rewind-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
 }
