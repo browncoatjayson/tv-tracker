@@ -4637,10 +4637,84 @@ input[type='file'] {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* Badges section header: title on the left, List toggle pill on the right. */
+.badge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 20px 0 10px;
+}
+.badge-head .section-title {
+  margin: 0;
+}
+.badge-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 4px 12px;
+  font-size: 0.95rem;
+  line-height: 1;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--surface-2);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.badge-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.badge-toggle--on {
+  color: #06283a;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 .badge-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: 8px;
+}
+/* List mode: 3 per row on mobile, denser on wider screens. One-line name/hint. */
+.badge-grid--list {
+  grid-template-columns: repeat(3, 1fr);
+}
+/* Compact mode: 4 per row on mobile, just the icon. */
+.badge-grid--compact {
+  grid-template-columns: repeat(4, 1fr);
+}
+@media (min-width: 560px) {
+  .badge-grid--list {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+  .badge-grid--compact {
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  }
+}
+/* Let the 1fr tracks share evenly: without min-width:0 the nowrap name/hint
+ * below would expand the grid columns (blowout) instead of ellipsing. */
+.badge-grid--list .badge-chip {
+  min-width: 0;
+}
+.badge-grid--list .badge-chip__name,
+.badge-grid--list .badge-chip__desc {
+  align-self: stretch;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge-chip--compact {
+  padding: 10px 6px;
+  gap: 0;
+}
+.badge-chip--compact .badge-chip__icon {
+  font-size: 1.9rem;
 }
 .badge-chip {
   display: flex;

@@ -15,6 +15,8 @@ export interface BadgeToast {
   /** A re-shown toast (from tapping a badge): stays until OK / click-outside,
    *  instead of auto-dismissing like a freshly-earned celebration. */
   review?: boolean
+  /** The tapped badge is not yet earned — show its requirement, not a celebration. */
+  locked?: boolean
 }
 
 type Listener = (t: BadgeToast) => void
@@ -37,8 +39,9 @@ export function showBadgeSummaryToast(count: number): void {
   listener?.({ id: ++seq, count })
 }
 
-/** Re-show an already-earned badge's toast as a notification (tapping it on the
- *  Stats page). Stays up until the user dismisses it. */
-export function reviewBadgeToast(badge: BadgeDef, earnedAt?: number): void {
-  listener?.({ id: ++seq, badge, earnedAt, review: true })
+/** Re-show a badge's toast as a notification (tapping it on the Stats page).
+ *  Stays up until the user dismisses it. Pass `locked` for a not-yet-earned badge
+ *  to show its requirement instead of a celebration. */
+export function reviewBadgeToast(badge: BadgeDef, earnedAt?: number, locked = false): void {
+  listener?.({ id: ++seq, badge, earnedAt, review: true, locked })
 }

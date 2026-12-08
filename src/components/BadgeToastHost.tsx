@@ -64,11 +64,11 @@ export default function BadgeToastHost() {
               {current.badge.emoji}
             </span>
             <div className="badge-toast__text">
-              <strong>Badge earned!</strong>
+              <strong>{current.locked ? 'Badge locked' : 'Badge earned!'}</strong>
               <span>
                 {current.badge.name} — {current.badge.description}
               </span>
-              {review && current.earnedAt && (
+              {review && !current.locked && current.earnedAt && (
                 <span className="badge-toast__date muted">
                   Earned {new Date(current.earnedAt).toLocaleDateString()}
                 </span>

@@ -8,7 +8,8 @@ import { flavorLine } from './notifyFlavor'
 //  - Elsewhere (iOS Safari, Firefox): no background scheduling for web apps
 //    without a push server, so we fall back to in-app timers that only fire
 //    while the app is open.
-// One notification is shown per distinct air time, listing every show then.
+// One notification is shown per upcoming show/game (never combined), so each keeps
+// its own flavor voice, poster, and "mark watched" action for that exact episode.
 // ---------------------------------------------------------------------------
 
 const ENABLED_KEY = 'tvtracker.notify'

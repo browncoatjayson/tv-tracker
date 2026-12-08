@@ -17,15 +17,19 @@ import { useSyncExternalStore } from 'react'
 export type ThemePref = 'dark' | 'light'
 export type FontPref = 'system' | 'serif' | 'rounded' | 'mono' | 'dyslexic' | 'hyperlegible'
 export type IconSetPref = 'emoji' | 'line' | 'solid'
+/** Stats badge section layout: compact earned-icon grid vs. detailed grouped list. */
+export type BadgeViewPref = 'compact' | 'list'
 
 const THEMES: ThemePref[] = ['dark', 'light']
 const FONTS: FontPref[] = ['system', 'serif', 'rounded', 'mono', 'dyslexic', 'hyperlegible']
 const ICON_SETS: IconSetPref[] = ['emoji', 'line', 'solid']
+const BADGE_VIEWS: BadgeViewPref[] = ['compact', 'list']
 
 const KEYS = {
   theme: 'tvtracker.pref.theme',
   font: 'tvtracker.pref.font',
   iconSet: 'tvtracker.pref.iconSet',
+  badgeView: 'tvtracker.pref.badgeView',
 } as const
 // When any appearance pref last changed (ms epoch). Kept separate from KEYS (the
 // value keys the cross-tab listener watches) and used only for last-write-wins
@@ -49,6 +53,9 @@ export function getFont(): FontPref {
 }
 export function getIconSet(): IconSetPref {
   return read(KEYS.iconSet, ICON_SETS, 'emoji')
+}
+export function getBadgeView(): BadgeViewPref {
+  return read(KEYS.badgeView, BADGE_VIEWS, 'compact')
 }
 
 // Same-tab change notifier (the `storage` event only fires in OTHER tabs).
@@ -106,6 +113,11 @@ export function setIconSet(v: IconSetPref): void {
   touch()
   notify()
 }
+export function setBadgeView(v: BadgeViewPref): void {
+  write(KEYS.badgeView, v)
+  touch()
+  notify()
+}
 
 // --- Backup / cross-device sync (see data/exportImport) ----------------------
 
@@ -113,6 +125,7 @@ export interface AppearanceBackup {
   theme: ThemePref
   font: FontPref
   iconSet: IconSetPref
+  badgeView: BadgeViewPref
   /** ms epoch of the last change (0 if never changed — i.e. still defaults). */
   updatedAt: number
 }
@@ -134,6 +147,7 @@ export function getAppearanceBackup(): AppearanceBackup {
     theme: getTheme(),
     font: getFont(),
     iconSet: getIconSet(),
+    badgeView: getBadgeView(),
     updatedAt: getAppearanceUpdatedAt(),
   }
 }
@@ -147,6 +161,9 @@ export function restoreAppearance(blob: Partial<AppearanceBackup>): void {
   if (blob.font && (FONTS as string[]).includes(blob.font)) write(KEYS.font, blob.font)
   if (blob.iconSet && (ICON_SETS as string[]).includes(blob.iconSet)) {
     write(KEYS.iconSet, blob.iconSet)
+  }
+  if (blob.badgeView && (BADGE_VIEWS as string[]).includes(blob.badgeView)) {
+    write(KEYS.badgeView, blob.badgeView)
   }
   if (typeof blob.updatedAt === 'number') write(UPDATED_KEY, String(blob.updatedAt))
   applyAppearance()
@@ -180,4 +197,7 @@ export function useFont(): FontPref {
 }
 export function useIconSet(): IconSetPref {
   return useSyncExternalStore(subscribe, getIconSet, () => 'emoji')
+}
+export function useBadgeView(): BadgeViewPref {
+  return useSyncExternalStore(subscribe, getBadgeView, () => 'compact')
 }

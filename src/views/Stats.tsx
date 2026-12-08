@@ -8,7 +8,7 @@ import { useFavoritePeople } from '../data/favorites'
 import ListsSection from '../components/ListsSection'
 import UserAvatar from '../components/UserAvatar'
 import { UploadIcon } from '../components/ImageDrop'
-import { BADGES, useEarnedBadges } from '../data/badges'
+import { BADGES, useEarnedBadges, type BadgeDef } from '../data/badges'
 import { reviewBadgeToast } from '../utils/badgeToast'
 import { getGoogleProfile, type GoogleProfile } from '../data/driveSync'
 import {
@@ -21,6 +21,7 @@ import {
 } from '../data/profileImages'
 import { LIST_BANNER_MAX, PROFILE_AVATAR_MAX, resizeImageToDataUrl } from '../utils/image'
 import { markFlag } from '../data/appFlags'
+import { setBadgeView, useBadgeView } from '../data/prefs'
 import RewindModal from '../components/RewindModal'
 import { computeRewind, currentRewind } from '../data/rewind'
 import { LAST_EXPORT_KEY } from '../data/exportImport'
@@ -69,6 +70,9 @@ export default function Stats() {
   const [nameCustom, setNameCustom] = useState(getProfileName())
   const [nameDraft, setNameDraft] = useState('')
   const [headEditing, setHeadEditing] = useState(false)
+  // Badges: compact (earned icons only) vs. detailed list. Persisted + synced via
+  // the appearance prefs; compact by default.
+  const badgeList = useBadgeView() === 'list'
   const avatarInputRef = useRef<HTMLInputElement>(null)
   const backdropInputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -280,6 +284,34 @@ export default function Stats() {
     (earnedBadges ?? []).filter((b) => !HIDDEN_BADGES.has(b.id)).map((b) => [b.id, b.earnedAt]),
   )
   const badgeGroups = [...new Set(visibleBadges.map((b) => b.group))]
+
+  // Badge display mode: off (default) shows just the icons of earned badges in one
+  // ungrouped grid; on shows the full grouped list (icon + one-line name/hint, locked
+  // badges included). Either way a tap re-shows the badge's info toast.
+  const renderBadgeChip = (b: BadgeDef, detailed: boolean) => {
+    const at = earnedAt.get(b.id)
+    const on = at !== undefined
+    return (
+      <button
+        key={b.id}
+        type="button"
+        className={`badge-chip badge-chip--tap${on ? ' badge-chip--on' : ''}${detailed ? '' : ' badge-chip--compact'}`}
+        aria-label={`${b.name} — ${on ? 'earned' : 'locked'}`}
+        title={on ? `${b.name} — see how you earned it` : `Locked — ${b.description}`}
+        onClick={() => reviewBadgeToast(b, at, !on)}
+      >
+        <span className="badge-chip__icon" aria-hidden="true">
+          {b.emoji}
+        </span>
+        {detailed && (
+          <>
+            <span className="badge-chip__name">{b.name}</span>
+            <span className="badge-chip__desc muted">{on ? 'Earned' : b.description}</span>
+          </>
+        )}
+      </button>
+    )
+  }
 
   return (
     <div className="stats">
@@ -505,49 +537,38 @@ export default function Stats() {
 
       {/* Badges */}
       <section className="card">
-        <h3 className="section-title">
-          Badges <span className="muted section-title__count">{earnedAt.size} / {visibleBadges.length}</span>
-        </h3>
-        {badgeGroups.map((group) => (
-          <div key={group} className="badge-group">
-            <h4 className="badge-group__title">{group}</h4>
-            <div className="badge-grid">
-              {visibleBadges.filter((b) => b.group === group).map((b) => {
-                const at = earnedAt.get(b.id)
-                const on = at !== undefined
-                const inner = (
-                  <>
-                    <span className="badge-chip__icon" aria-hidden="true">
-                      {b.emoji}
-                    </span>
-                    <span className="badge-chip__name">{b.name}</span>
-                    <span className="badge-chip__desc muted">
-                      {on ? 'Earned' : b.description}
-                    </span>
-                  </>
-                )
-                // Earned badges hide their requirement, so a tap re-shows the
-                // toast to remind you how you earned it; locked ones aren't
-                // clickable (they already show what's needed).
-                return on ? (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className="badge-chip badge-chip--on badge-chip--tap"
-                    title={`${b.name} — see how you earned it`}
-                    onClick={() => reviewBadgeToast(b, at)}
-                  >
-                    {inner}
-                  </button>
-                ) : (
-                  <div key={b.id} className="badge-chip" title={`Locked — ${b.description}`}>
-                    {inner}
-                  </div>
-                )
-              })}
+        <div className="badge-head">
+          <h3 className="section-title">
+            Badges <span className="muted section-title__count">{earnedAt.size} / {visibleBadges.length}</span>
+          </h3>
+          <button
+            type="button"
+            className={`badge-toggle${badgeList ? ' badge-toggle--on' : ''}`}
+            aria-pressed={badgeList}
+            aria-label={badgeList ? 'Badges: switch to compact icons' : 'Badges: switch to detailed list'}
+            onClick={() => setBadgeView(badgeList ? 'compact' : 'list')}
+            title={badgeList ? 'Detailed list — tap for compact icons' : 'Show a detailed list'}
+          >
+            <span aria-hidden="true">☰</span>
+          </button>
+        </div>
+
+        {badgeList ? (
+          badgeGroups.map((group) => (
+            <div key={group} className="badge-group">
+              <h4 className="badge-group__title">{group}</h4>
+              <div className="badge-grid badge-grid--list">
+                {visibleBadges.filter((b) => b.group === group).map((b) => renderBadgeChip(b, true))}
+              </div>
             </div>
+          ))
+        ) : earnedAt.size > 0 ? (
+          <div className="badge-grid badge-grid--compact">
+            {visibleBadges.filter((b) => earnedAt.has(b.id)).map((b) => renderBadgeChip(b, false))}
           </div>
-        ))}
+        ) : (
+          <p className="muted stat-note">No badges earned yet — turn on List to see them all.</p>
+        )}
       </section>
 
       {/* Completion */}
