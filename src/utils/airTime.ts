@@ -31,15 +31,20 @@ export function hasAiredByEarliest(
   if (airstamp) {
     const t = Date.parse(airstamp)
     if (!Number.isNaN(t)) {
+      const s = new Date(t)
+      const stampDay = `${s.getFullYear()}-${pad2(s.getMonth() + 1)}-${pad2(s.getDate())}`
+      // Distrust a precise time that lands BEFORE the listed release date: a real
+      // airstamp never precedes an episode's own release date, so one that does is
+      // stale or mismatched data (e.g. a Trakt airstamp whose episode numbering
+      // differs from TMDB's). Gate on the plain date instead, so the Library/show
+      // page stay "upcoming" until the release date rather than flipping watchable
+      // days early.
+      if (earliest && stampDay < earliest) return hasAired(earliest)
       if (Date.now() >= t) return true
       // The precise moment is still ahead: only count as aired if a plain date
       // STRICTLY before the airstamp's local day has already passed (a different,
       // earlier source released it), so tonight's timed air still gates correctly.
-      if (earliest) {
-        const s = new Date(t)
-        const stampDay = `${s.getFullYear()}-${pad2(s.getMonth() + 1)}-${pad2(s.getDate())}`
-        if (earliest < stampDay && hasAired(earliest)) return true
-      }
+      if (earliest && earliest < stampDay && hasAired(earliest)) return true
       return false
     }
   }
