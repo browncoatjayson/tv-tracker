@@ -198,7 +198,10 @@ async function indexItem(item: TrackedItem): Promise<void> {
   const cached = await db.episodeCache.where('itemId').equals(item.id).toArray()
   const haveBySeason = new Map<number, number>()
   for (const r of cached) haveBySeason.set(r.season, (haveBySeason.get(r.season) ?? 0) + 1)
-  const stale = wanted.filter((s) => (haveBySeason.get(s.season_number) ?? 0) < s.episode_count)
+  // Re-fetch when the cached count doesn't MATCH TMDB's — not just when it's short.
+  // An over-count means a phantom episode (one TMDB later removed) is cached; the
+  // re-fetch prunes it (see pruneSeasonOrphans in episodeCache).
+  const stale = wanted.filter((s) => (haveBySeason.get(s.season_number) ?? 0) !== s.episode_count)
   if (stale.length) {
     const bySeason = await cacheSeasonsBatched(
       item.id,

@@ -27,6 +27,32 @@ async function preserveAirstamps(rows: CachedEpisode[]): Promise<void> {
   })
 }
 
+/**
+ * Drop cached rows for a season that TMDB no longer lists — a "phantom" episode
+ * (e.g. a placeholder finale TMDB scheduled then removed when the season was
+ * trimmed) would otherwise linger forever, since every cache writer only upserts.
+ * The Library reads the cache directly, so a phantom shows up there as a bogus
+ * next-unwatched episode even though the show page (fresh TMDB) has the right list.
+ *
+ * Only prunes against an authoritative, NON-EMPTY episode list, so a transient
+ * empty/failed fetch can never wipe a real season. `keep` is the set of episode
+ * numbers TMDB currently returns for `season`.
+ */
+async function pruneSeasonOrphans(
+  itemId: string,
+  season: number,
+  keep: Set<number>,
+): Promise<void> {
+  if (keep.size === 0) return
+  try {
+    const rows = await db.episodeCache.where('itemId').equals(itemId).toArray()
+    const stale = rows.filter((r) => r.season === season && !keep.has(r.episode))
+    if (stale.length) await db.episodeCache.bulkDelete(stale.map((r) => r.id))
+  } catch {
+    // Best-effort; a phantom just lingers until the next successful re-cache.
+  }
+}
+
 export async function getTvDetailsCached(itemId: string, tmdbId: number): Promise<TmdbTvDetails> {
   const details = await getTvDetails(tmdbId)
   const rows: CachedEpisode[] = []
@@ -75,6 +101,7 @@ export async function getSeasonEpisodesCached(
   try {
     await preserveAirstamps(rows)
     await db.episodeCache.bulkPut(rows)
+    await pruneSeasonOrphans(itemId, season, new Set(episodes.map((e) => e.episode_number)))
   } catch {
     // Caching is best-effort; ignore storage failures.
   }
@@ -110,6 +137,11 @@ export async function cacheSeasonsBatched(
     try {
       await preserveAirstamps(rows)
       await db.episodeCache.bulkPut(rows)
+      for (const [season, episodes] of bySeason) {
+        if (episodes.length) {
+          await pruneSeasonOrphans(itemId, season, new Set(episodes.map((e) => e.episode_number)))
+        }
+      }
     } catch {
       // Caching is best-effort; ignore storage failures.
     }
